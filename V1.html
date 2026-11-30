@@ -5269,7 +5269,7 @@ function renderWorkersResultsArea(){
               <th>الاسم</th>
               <th>الرقم القومي</th>
               <th>المحافظة</th>
-              <th>النوع</th>
+              <th>طبيعه الارتباط بالعمل</th>
               <th>الحالة</th>
               <th>المشروع الحالي</th>
               <th>الكود</th>
@@ -5477,9 +5477,9 @@ async function renderWorkerDetail(){
             <tr><td class="subtle">الرقم القومي</td><td class="nums">${esc(w.national_id)}</td></tr>
             <tr><td class="subtle">الهاتف</td><td class="nums text-left">${esc(w.phone || '—')}</td></tr>
             <tr><td class="subtle">الهاتف البديل</td><td class="nums text-left">${esc(w.phone2 || '—')}</td></tr>
-            <tr><td class="subtle">النوع</td><td>${contractBadge(w.contract_type)}</td></tr>
+            <tr><td class="subtle">طبيعه الارتباط بالعمل</td><td>${contractBadge(w.contract_type)}</td></tr>
             <tr><td class="subtle">المحافظة</td><td>${esc(w.governorate_name || '—')}</td></tr>
-            <tr><td class="subtle">القسم</td><td>${esc(w.district_name || '—')}</td></tr>
+            <tr><td class="subtle">الرقم الكودى للمعين</td><td>${esc(w.internal_employee_code || '—')}</td></tr>
             <tr><td class="subtle">العنوان</td><td>${esc(w.address || '—')}</td></tr>
           </table>
         </div>
