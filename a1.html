@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تقرير القيادات – المشروعات الميدانية</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14263d;--muted:#5d6b7a;--line:#d9dee4;--bg:#f1f4f3;--card:#fff;--gold:#c99a3d;--ok:#1f7a4d;--gray:#6b7683;--blue:#3b6ea5;--bad:#a63a3a}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Tajawal',Tahoma,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+.wrap{max-width:1320px;margin:0 auto;padding:20px}
+header.top{background:var(--ink);color:#fff;padding:22px 26px;border-bottom:4px solid var(--gold);border-radius:8px 8px 0 0;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:center}
+header.top h1{margin:0;font-size:26px;font-weight:800}
+header.top p{margin:2px 0 0;color:#c9d3df;font-size:14px}
+.who{font-size:13px;color:#c9d3df}
+.who button{margin-inline-start:8px;padding:3px 10px;font-size:12px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);padding:14px 18px;border:1px solid var(--line);border-top:0}
+.bar select,.bar input{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;min-width:150px}
+.bar .sp{flex:1}
+button{font:inherit;cursor:pointer;border:1px solid var(--ink);background:var(--ink);color:#fff;padding:7px 16px;border-radius:6px}
+button.alt{background:#fff;color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-right:4px solid var(--gold);border-radius:6px;padding:12px 16px}
+.kpi b{display:block;font-size:26px;line-height:1.25}
+.kpi span{color:var(--muted);font-size:13px}
+.tablebox{background:var(--card);border:1px solid var(--line);border-radius:6px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{background:#e8ecf0;text-align:center;padding:10px 8px;border-bottom:2px solid var(--ink);white-space:nowrap}
+td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:center}
+td.name{text-align:right;font-weight:700;min-width:230px}
+tbody tr:nth-child(even){background:#fafbfa}
+tfoot td{background:#e8ecf0;font-weight:800;border-top:2px solid var(--ink)}
+.tag{display:inline-block;padding:1px 12px;border-radius:12px;font-size:12.5px;color:#fff}
+.t-active{background:var(--ok)}.t-draft{background:var(--blue)}.t-done{background:var(--gray)}.t-other{background:var(--bad)}
+.prog{display:flex;align-items:center;gap:8px;min-width:160px}
+.prog i{flex:1;height:10px;background:#e3e7eb;border-radius:5px;overflow:hidden;display:block}
+.prog u{display:block;height:100%;background:var(--ok)}
+.prog em{font-style:normal;font-weight:700;width:54px;text-align:left}
+.msg{padding:34px;text-align:center;color:var(--muted)}
+.login{max-width:380px;margin:70px auto;background:var(--card);padding:26px;border:1px solid var(--line);border-top:4px solid var(--gold);border-radius:8px}
+.login input{width:100%;margin:6px 0 12px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px}
+.err{color:var(--bad);font-size:14px;min-height:20px}
+.note{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.8}
+.printhead{display:none}
+@page{size:A4 landscape;margin:12mm}
+@media print{
+ body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .wrap{padding:0;max-width:none}.bar,.noprint,.who{display:none!important}
+ header.top{border-radius:0}.printhead{display:block;font-size:12px;color:var(--muted);margin:6px 0}
+ .tablebox{overflow:visible;border:0}table{font-size:11px}thead{display:table-header-group}tr{break-inside:avoid}
+ .kpi b{font-size:20px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div id="loginView" class="login" hidden>
+  <h2 style="margin-top:0">دخول القيادات</h2>
+  <label>البريد الإلكتروني<input id="em" type="email" autocomplete="username"></label>
+  <label>كلمة المرور<input id="pw" type="password" autocomplete="current-password"></label>
+  <button id="loginBtn" style="width:100%">دخول</button>
+  <div class="err" id="loginErr"></div>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <div><h1>تقرير القيادات – متابعة المشروعات الميدانية</h1><p>منصة العمل الموحد</p></div>
+    <div class="who"><span id="whoName"></span><button class="alt" id="bOut">خروج</button></div>
+  </header>
+  <div class="bar noprint">
+    <select id="fStatus" aria-label="تصنيف المشروع">
+      <option value="">كل التصنيفات</option><option value="active">نشط</option>
+      <option value="notactive">غير نشط (الكل)</option><option value="draft">قيد الإعداد</option>
+      <option value="done">منتهي</option>
+    </select>
+    <input id="fSearch" type="search" placeholder="بحث باسم المشروع…" aria-label="بحث">
+    <label style="font-size:13px">يبدأ من <input id="fFrom" type="date"></label>
+    <label style="font-size:13px">ينتهي حتى <input id="fTo" type="date"></label>
+    <span class="sp"></span>
+    <button class="alt" id="bRef">تحديث البيانات</button>
+    <button class="alt" id="bXls" disabled>تصدير Excel</button>
+    <button id="bPdf" disabled>طباعة / PDF</button>
+  </div>
+  <div class="printhead" id="printHead"></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="tablebox">
+    <table>
+      <thead><tr>
+        <th>م</th><th>اسم المشروع</th><th>التصنيف</th><th>تاريخ البداية</th><th>تاريخ النهاية</th><th>المدة (يوم)</th>
+        <th>الباحثون</th><th>المراجعون</th><th>إجمالي الإطار</th><th>المسند للباحثين</th><th>المستوفى كاملًا</th><th>نسبة الإنجاز</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan="12" class="msg">جارِ تحميل البيانات…</td></tr></tbody><tfoot id="foot"></tfoot>
+    </table>
+  </div>
+  <p class="note noprint" id="note"></p>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.1"></script>
+<script>
+/* نفس إعدادات المنصة الأصلية */
+const CFG={
+  URL:'https://gqeshukjpmbvzmkqyhgx.supabase.co',
+  KEY:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdxZXNodWtqcG1idnpta3F5aGd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1NDcyMzQsImV4cCI6MjEwNTEyMzIzNH0.nh61ORUZH3KTXeUSl5unKVrl_Fh7pgF6-2NaBpoEnzU',
+  ALLOWED:['admin','followup'],   // الأدوار المسموح لها بالتقرير
+  BASIS:'frame'                   // 'frame' = المستوفى ÷ إجمالي الإطار ، 'assigned' = المستوفى ÷ المسند للباحثين
+};
+const sb=supabase.createClient(CFG.URL,CFG.KEY);
+const $=id=>document.getElementById(id);
+const nf=n=>Number(n||0).toLocaleString('ar-EG');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const GRP=s=>s==='active'?'active':['draft','planning'].includes(s)?'draft':['finished','closed'].includes(s)?'done':'other';
+const LABEL={active:'نشط',draft:'قيد الإعداد',done:'منتهي',other:'ملغى / أخرى'};
+const days=(a,b)=>a&&b?Math.max(0,Math.round((new Date(b)-new Date(a))/864e5)+1):0;
+let ME=null,DATA=[],partialErrors=0;
+
+async function init(){
+  const {data:{session}}=await sb.auth.getSession();
+  session?gate(session):$('loginView').hidden=false;
+}
+$('loginBtn').onclick=async()=>{
+  $('loginErr').textContent='';
+  const {data,error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});
+  error?$('loginErr').textContent='بيانات الدخول غير صحيحة':gate(data.session);
+};
+$('bOut').onclick=async()=>{await sb.auth.signOut();location.reload()};
+$('bRef').onclick=()=>load();
+
+async function gate(session){
+  const {data,error}=await sb.from('profiles').select('id,full_name,role,is_active').eq('id',session.user.id).maybeSingle();
+  if(error||!data||data.is_active===false||!CFG.ALLOWED.includes(data.role)){
+    await sb.auth.signOut();$('app').hidden=true;$('loginView').hidden=false;
+    $('loginErr').textContent='هذا التقرير متاح للقيادات فقط';return;
+  }
+  ME=data;$('loginView').hidden=true;$('app').hidden=false;
+  $('whoName').textContent=(data.full_name||'')+' · '+(data.role==='admin'?'مشرف عام':'متابعة');
+  ['fStatus','fSearch','fFrom','fTo'].forEach(i=>$(i).oninput=render);
+  load();
+}
+
+/* قائمة المشروعات بنفس أسلوب المنصة حسب الدور */
+async function listProjects(){
+  const cols='id,name,code,start_date,end_date,status,created_at';
+  if(ME.role==='admin'){
+    const {data,error}=await sb.from('projects').select(cols).order('created_at',{ascending:false});
+    if(error)throw error;return data||[];
+  }
+  const {data:scope,error:e1}=await sb.rpc('c120_dashboard',{});
+  if(e1)throw e1;
+  const ids=(scope?.projects||[]).map(x=>x.id).filter(Boolean);
+  if(!ids.length)return [];
+  const {data,error}=await sb.from('projects').select(cols).in('id',ids).order('created_at',{ascending:false});
+  if(error)throw error;return data||[];
+}
+async function slotCounts(pid){
+  if(ME.role==='admin'){
+    const q=r=>sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',pid).eq('role',r).eq('status','filled');
+    const [a,b]=await Promise.all([q('researcher'),q('reviewer')]);
+    if(a.error)throw a.error;if(b.error)throw b.error;
+    return {res:a.count||0,rev:b.count||0};
+  }
+  const {data,error}=await sb.rpc('c12024_structure',{p_project_id:pid});
+  if(error)throw error;
+  const f=(data||[]).filter(s=>s.individual_id);
+  return {res:f.filter(s=>s.role==='researcher').length,rev:f.filter(s=>s.role==='reviewer').length};
+}
+async function frameStats(pid){
+  const {data,error}=await sb.rpc('v1_dashboard_scope_v2',{
+    p_project_id:pid,p_governorate_id:null,p_project_status:ME.role==='admin'?'all':'active'});
+  if(error)throw error;return data||{};
+}
+async function pool(items,limit,fn){
+  let i=0;await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{
+    while(i<items.length){const k=i++;await fn(items[k],k)}}));
+}
+
+async function load(){
+  $('rows').innerHTML='<tr><td colspan="12" class="msg">جارِ تحميل البيانات من قاعدة البيانات…</td></tr>';
+  ['bXls','bPdf'].forEach(i=>$(i).disabled=true);partialErrors=0;
+  try{
+    const projects=await listProjects();
+    DATA=projects.map(p=>({...p,researchers:null,reviewers:null,frame_total:null,assigned:null,done:null}));
+    await pool(DATA,4,async r=>{
+      const [s,f]=await Promise.allSettled([slotCounts(r.id),frameStats(r.id)]);
+      if(s.status==='fulfilled'){r.researchers=s.value.res;r.reviewers=s.value.rev}else partialErrors++;
+      if(f.status==='fulfilled'){r.frame_total=Number(f.value.units||0);r.assigned=Number(f.value.target_forms||0);r.done=Number(f.value.completed_forms||0)}else partialErrors++;
+    });
+    ['bXls','bPdf'].forEach(i=>$(i).disabled=false);
+    render();
+  }catch(e){
+    $('rows').innerHTML='<tr><td colspan="12" class="msg">تعذر تحميل البيانات: '+esc(e.message||e)+'</td></tr>';
+  }
+}
+
+const pct=r=>{
+  const base=CFG.BASIS==='assigned'?r.assigned:r.frame_total;
+  return base>0&&r.done!=null?Math.min(100,r.done/base*100):0;
+};
+function filtered(){
+  const s=$('fStatus').value,q=$('fSearch').value.trim(),f=$('fFrom').value,t=$('fTo').value;
+  return DATA.filter(r=>{const g=GRP(r.status);
+    if(s==='notactive'&&g==='active')return false;
+    if(s&&s!=='notactive'&&g!==s)return false;
+    if(q&&!String(r.name).includes(q))return false;
+    if(f&&(r.start_date||'')<f)return false;
+    if(t&&(r.end_date||'9999')>t)return false;
+    return true});
+}
+const v=x=>x==null?'—':nf(x);
+function render(){
+  const L=filtered(),S=k=>L.reduce((a,r)=>a+Number(r[k]||0),0);
+  const ft=S('frame_total'),dn=S('done'),as=S('assigned');
+  const base=CFG.BASIS==='assigned'?as:ft,tp=base?dn/base*100:0;
+  $('kpis').innerHTML=[['عدد المشروعات',nf(L.length)],['المشروعات النشطة',nf(L.filter(r=>GRP(r.status)==='active').length)],
+    ['إجمالي الباحثين',nf(S('researchers'))],['إجمالي المراجعين',nf(S('reviewers'))],
+    ['إجمالي الإطار',nf(ft)],['نسبة الإنجاز العامة',tp.toFixed(1)+'%']]
+    .map(([a,b])=>`<div class="kpi"><b>${b}</b><span>${a}</span></div>`).join('');
+  $('rows').innerHTML=L.length?L.map((r,i)=>{const g=GRP(r.status),p=pct(r);
+    return `<tr><td>${i+1}</td><td class="name">${esc(r.name)}</td><td><span class="tag t-${g}">${LABEL[g]}</span></td>
+    <td>${r.start_date||'—'}</td><td>${r.end_date||'—'}</td><td>${nf(days(r.start_date,r.end_date))}</td>
+    <td>${v(r.researchers)}</td><td>${v(r.reviewers)}</td><td>${v(r.frame_total)}</td><td>${v(r.assigned)}</td><td>${v(r.done)}</td>
+    <td><div class="prog"><i><u style="width:${p}%"></u></i><em>${p.toFixed(1)}%</em></div></td></tr>`}).join('')
+    :'<tr><td colspan="12" class="msg">لا توجد مشروعات مطابقة</td></tr>';
+  $('foot').innerHTML=L.length?`<tr><td colspan="6">الإجمالي</td><td>${nf(S('researchers'))}</td><td>${nf(S('reviewers'))}</td>
+    <td>${nf(ft)}</td><td>${nf(as)}</td><td>${nf(dn)}</td><td>${tp.toFixed(1)}%</td></tr>`:'';
+  $('printHead').textContent='تاريخ إصدار التقرير: '+new Date().toLocaleDateString('ar-EG')+' – التصنيف: '+$('fStatus').selectedOptions[0].text;
+  $('note').textContent='المصدر: بيانات المنصة الحية (المشروعات، هيكل المشتغلين، إطار العمل، موقف التنفيذ). نسبة الإنجاز = المستوفى كاملًا ÷ '+
+    (CFG.BASIS==='assigned'?'المسند للباحثين':'إجمالي الإطار')+'. الباحثون والمراجعون = الخانات المسكّنة فعليًا. '+
+    (ME.role!=='admin'?'عرض المتابعة يقتصر على المشروعات النشطة. ':'')+
+    (partialErrors?`⚠ تعذر تحميل بعض الأرقام (${partialErrors}) وظهرت كـ «—».`:'');
+}
+$('bPdf').onclick=()=>window.print();
+
+$('bXls').onclick=async()=>{
+  const L=filtered();
+  const head=['م','اسم المشروع','التصنيف','تاريخ البداية','تاريخ النهاية','المدة (يوم)','الباحثون','المراجعون','إجمالي الإطار','المسند للباحثين','المستوفى كاملًا','نسبة الإنجاز %'];
+  const n=x=>x==null?'':Number(x);
+  const rows=L.map((r,i)=>[i+1,r.name,LABEL[GRP(r.status)],r.start_date||'',r.end_date||'',days(r.start_date,r.end_date),
+    n(r.researchers),n(r.reviewers),n(r.frame_total),n(r.assigned),n(r.done),+pct(r).toFixed(1)]);
+  const S=k=>L.reduce((a,r)=>a+Number(r[k]||0),0),b=CFG.BASIS==='assigned'?S('assigned'):S('frame_total');
+  rows.push(['','الإجمالي','','','','',S('researchers'),S('reviewers'),S('frame_total'),S('assigned'),S('done'),+(b?S('done')/b*100:0).toFixed(1)]);
+  try{
+    if(!window.XLSX)await new Promise((ok,no)=>{const s=document.createElement('script');
+      s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)});
+    const ws=XLSX.utils.aoa_to_sheet([['تقرير القيادات – متابعة المشروعات الميدانية'],[],head,...rows]);
+    ws['!cols']=[5,38,12,14,14,12,12,12,14,16,16,14].map(w=>({wch:w}));
+    ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:11}}];
+    const wb=XLSX.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
+    XLSX.utils.book_append_sheet(wb,ws,'المشروعات');
+    XLSX.writeFile(wb,'leadership_report_'+new Date().toISOString().slice(0,10)+'.xlsx');
+  }catch(e){
+    const csv='\ufeff'+[head,...rows].map(r=>r.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(',')).join('\n');
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    a.download='leadership_report.csv';a.click();
+  }
+};
+init();
+</script>
+</body>
+</html>
