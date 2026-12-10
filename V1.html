@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Unified Work Platform · V1.0 · build C1.22.11 + Finance V3 + Job grades + PWA + export perms + media export + dark print (2026-12-11) · TEST candidate — not approved for production -->
+<!-- Unified Work Platform · V1.0 · build C1.22.11 + Finance V3 + Job grades + PWA + export perms + media export + dark print + badge V2 settings (2026-12-11) · TEST candidate — not approved for production -->
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -13204,6 +13204,8 @@ async function renderProjectSettingsTab(proj){
         </table>
       </div>
       
+      ${projectBadgeSettingsCard(proj)}
+
       <div class="card">
         <h3>🗺️ المحافظات داخل النطاق (${govs.length})</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -13232,6 +13234,54 @@ async function renderProjectSettingsTab(proj){
       </div>
     `;
   } catch(err) { showError('projectBody', err.message); }
+}
+
+/* ===== إعدادات البطاقة التعريفية للمشروع (عرضي/طولي + المعتمد) ===== */
+function canEditProjectBadgeSettings(){ return ['admin','project_manager'].includes(profile?.role); }
+function projectBadgeSettingsCard(proj){
+  const layout=proj.badge_layout||'horizontal';
+  const edit=canEditProjectBadgeSettings();
+  const dis=edit?'':'disabled';
+  return `
+      <div class="card">
+        <h3>🪪 البطاقة التعريفية</h3>
+        <div class="grid cols-3" style="gap:10px;align-items:end;">
+          <div class="field" style="margin:0;">
+            <label>شكل البطاقة</label>
+            <select id="pb_layout" class="input" ${dis}>
+              <option value="horizontal" ${layout==='horizontal'?'selected':''}>عرضي (ب)</option>
+              <option value="vertical" ${layout==='vertical'?'selected':''}>طولي (ج)</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0;">
+            <label>اسم المعتمد (اختياري)</label>
+            <input id="pb_signer_name" class="input" maxlength="80" value="${esc(proj.badge_signer_name||'')}" ${dis}>
+          </div>
+          <div class="field" style="margin:0;">
+            <label>صفة المعتمد</label>
+            <input id="pb_signer_title" class="input" maxlength="80" placeholder="مدير عام الإدارة العامة للأمن" value="${esc(proj.badge_signer_title||'')}" ${dis}>
+          </div>
+        </div>
+        <div class="subtle" style="margin-top:8px;">كل البطاقات اللي تتطبع للمشروع ده بتطلع بالشكل ده (وش + ضهر). تاريخ الإصدار = تاريخ بداية المشروع.</div>
+        ${edit?`<div class="flex-end" style="margin-top:10px;"><button class="btn btn-primary btn-sm" onclick="saveProjectBadgeSettings(${jsa(proj.id)},this)">💾 حفظ إعدادات البطاقة</button></div>`:''}
+      </div>`;
+}
+async function saveProjectBadgeSettings(projectId,btn){
+  if(!canEditProjectBadgeSettings()) return showToast('غير مصرح','danger');
+  if(btn) btn.disabled=true;
+  try{
+    const layout=document.getElementById('pb_layout')?.value||'horizontal';
+    const name=(document.getElementById('pb_signer_name')?.value||'').trim();
+    const title=(document.getElementById('pb_signer_title')?.value||'').trim();
+    await callRPC('set_project_badge_settings',{p_project_id:projectId,p_layout:layout,p_signer_name:name||null,p_signer_title:title||null});
+    if(state.activeProjectCache&&String(state.activeProjectCache.id)===String(projectId)){
+      Object.assign(state.activeProjectCache,{badge_layout:layout,badge_signer_name:name||null,badge_signer_title:title||null});
+    }
+    showToast('✅ تم حفظ إعدادات البطاقة','success');
+  }catch(err){
+    const m=String(err?.message||err);
+    showToast(/set_project_badge_settings|schema cache|PGRST202/.test(m)?'لازم يتشغّل ملف badge_v2.sql على القاعدة الأول':('تعذر الحفظ: '+m),'danger');
+  }finally{ if(btn) btn.disabled=false; }
 }
 
 function v11CanManageFinance(){ return !!state.currentProjectCanManage; }
