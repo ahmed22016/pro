@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Unified Work Platform · V1.0 · build C1.22.11 + Finance V3 + Job grades + PWA + export perms + media export + dark print + badge V2 settings (2026-12-11) · TEST candidate — not approved for production -->
+<!-- Unified Work Platform · V1.0 · build C1.22.11 + Finance V3 + Job grades + PWA + export perms + media export + dark print + badge V2 settings (2026-12-11b) · TEST candidate — not approved for production -->
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -13204,8 +13204,6 @@ async function renderProjectSettingsTab(proj){
         </table>
       </div>
       
-      ${projectBadgeSettingsCard(proj)}
-
       <div class="card">
         <h3>🗺️ المحافظات داخل النطاق (${govs.length})</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -14280,6 +14278,7 @@ async function renderProjectSetupV11(proj){
           <div style="margin-top:7px;">${coordinatorResult.error?projectSectionErrorC1('المنسقين',coordinatorResult.error):coords.length?coords.map(c=>`<span class="chip teal">${esc(c.full_name)} · ${c.role_type==='main'?'رئيسي':'نائب'}</span>`).join(' '):'—'}</div>
         </div>
       </div>
+      ${projectBadgeSettingsCard(proj)}
       <div class="card">
         <div class="v11-section-title">
           <div>
