@@ -3820,7 +3820,7 @@ async function c12022Request(n,p){
     const units=await c12022Request('c1202_training_units',p);
     if(!units.length)throw new Error('لا توجد نقطة تدريب تابعة لك في هذه العملية');
     const {data,error}=await sb.from('training_events')
-      .select('id,project_id,title,event_code,training_type,delivery_mode,venue_type,location,start_date,end_date,attendance_status,status')
+      .select('id,project_id,title,event_code,training_type,delivery_mode,venue_type,location,start_date,end_date,attendance_status,status,attend_from')
       .eq('id',p.p_event_id).maybeSingle();
     if(error)throw error;
     if(!data)throw new Error('عملية التدريب غير موجودة');
@@ -14376,8 +14376,12 @@ async function submitProjectVersionV11(projectId){
 }
 
 function trainingTypeArRC1L(v){
-  return v==='central'?'مركزي':'إقليمي';
+  return ({central:'مركزي',regional:'إقليمي',online:'تدريب أونلاين',meeting:'اجتماع'})[v]||'إقليمي';
 }
+/* التدريب الأونلاين/الاجتماع من المكتب = نقاط بمحافظة تنفيذ (زي الإقليمي)، من الموبايل = دفعة (زي المركزي) */
+function trIsPointRC1L(ev){ return ev?.training_type==='regional'||(['online','meeting'].includes(ev?.training_type)&&ev?.attend_from==='office'); }
+function trIsOnlineRC1L(ev){ return ['online','meeting'].includes(ev?.training_type); }
+function trAttendFromArRC1L(v){ return v==='office'?'من المكتب التابع له':v==='remote'?'من موبايله / جهازه':''; }
 function trainingUnitArRC1L(v){
   return v==='point'?'نقطة تدريب':'دفعة';
 }
@@ -14397,6 +14401,9 @@ async function renderProjectTrainingV11Tab(proj){
   if(state.activeTrainingOperationId){
     return renderTrainingOperationWorkspaceRC1L(proj,state.activeTrainingOperationId);
   }
+  if(state.trainingHomeTab==='materials'){
+    return renderTrainingMaterialsRC1(proj);
+  }
 
   const body=document.getElementById('projectBody');
   body.innerHTML=`<div class="empty-rich"><div class="icon"><span class="spinner"></span></div><h3>جارِ تحميل التدريب...</h3></div>`;
@@ -14411,6 +14418,7 @@ async function renderProjectTrainingV11Tab(proj){
     ]);
 
     body.innerHTML=`
+      ${trainingHomeTabsRC1('ops')}
       <div class="v11-note">
         العملية التدريبية هي <strong>عملية واحدة ماليًا</strong> حتى إذا تم تنفيذها على عدة دفعات أو نقاط.
         في التدريب المركزي يتم تحديد المحافظات المشاركة في كل دفعة، وفي التدريب الإقليمي يتم تحديد
@@ -14486,8 +14494,19 @@ function openCreateTrainingEventV11(projectId){
           <select id="te_type" class="input" onchange="trainingTypeChangedRC1L()">
             <option value="central">مركزي</option>
             <option value="regional">إقليمي</option>
+            <option value="online">تدريب أونلاين</option>
+            <option value="meeting">اجتماع</option>
           </select>
         </div>
+      </div>
+
+      <div class="field" id="te_from_wrap" style="display:none;">
+        <label>الباحث هيحضر منين؟ *</label>
+        <select id="te_attend_from" class="input">
+          <option value="">— اختر —</option>
+          <option value="office">من المكتب التابع له (نقطة لكل مكتب/محافظة)</option>
+          <option value="remote">من موبايله أو جهازه</option>
+        </select>
       </div>
 
       <div class="field"><label>اسم العملية *</label><input id="te_title" class="input"></div>
@@ -14534,7 +14553,10 @@ function openCreateTrainingEventV11(projectId){
 function trainingTypeChangedRC1L(){
   const type=document.getElementById('te_type')?.value;
   const venue=document.getElementById('te_venue');
+  const online=type==='online'||type==='meeting';
+  const wrap=document.getElementById('te_from_wrap'); if(wrap) wrap.style.display=online?'':'none';
   if(type==='regional' && venue && venue.value==='inside_agency') venue.value='distributed';
+  if(online && venue) venue.value='other';
 }
 
 async function submitTrainingEventV11(projectId){
@@ -14544,6 +14566,9 @@ async function submitTrainingEventV11(projectId){
   const to=document.getElementById('te_to').value;
   if(!code||!title||!from||!to) return showToast('استكمل البيانات المطلوبة','danger');
   if(to<from) return showToast('فترة التدريب غير صحيحة','danger');
+  const teType=document.getElementById('te_type').value;
+  const attendFrom=document.getElementById('te_attend_from')?.value||null;
+  if((teType==='online'||teType==='meeting')&&!attendFrom) return showToast('حدد الباحث هيحضر منين','danger');
 
   try{
     const id=await callRPC('create_training_operation_v11',{
@@ -14554,7 +14579,8 @@ async function submitTrainingEventV11(projectId){
       p_location:document.getElementById('te_location').value.trim()||null,
       p_start_date:from,p_end_date:to,
       p_cycle_id:state.activeProjectCache?.project_mode==='recurring'?(state.activeCycleId||null):null,
-      p_notes:null
+      p_notes:null,
+      p_attend_from:(teType==='online'||teType==='meeting')?attendFrom:null
     });
     closeModal('trainingEventV11Modal');
     state.activeTrainingOperationId=id;
@@ -14618,7 +14644,7 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
         <div>
           <button class="btn btn-outline btn-sm" onclick="backToTrainingOperationsRC1L()">↩ عمليات التدريب</button>
           <h3 style="margin:10px 0 2px;">🎓 ${esc(ev.title)}</h3>
-          <div class="subtle nums">${esc(ev.event_code)} · ${trainingTypeArRC1L(ev.training_type)} · ${fmtDate(ev.start_date)} → ${fmtDate(ev.end_date)}</div>
+          <div class="subtle nums">${esc(ev.event_code)} · ${trainingTypeArRC1L(ev.training_type)}${trIsOnlineRC1L(ev)?' · '+trAttendFromArRC1L(ev.attend_from):''} · ${fmtDate(ev.start_date)} → ${fmtDate(ev.end_date)}</div>
         </div>
         <div style="text-align:left;">
           ${canManage&&ev.attendance_status!=='closed'&&recorded===0?`
@@ -14639,8 +14665,9 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
       <div class="workspace-tabs">
         ${[
           ['overview','📊','نظرة عامة'],
-          ['units','🧭',ev.training_type==='central'?'الدفعات':'نقاط التدريب'],
+          ['units','🧭',trIsPointRC1L(ev)?'نقاط التدريب':'الدفعات'],
           ['participants','👥','المشاركون'],
+          ...(trIsOnlineRC1L(ev)?[['sessions','🔗','الجلسات']]:[]),
           ['attendance','🗓️','الحضور اليومي'],
           ...(!c1202Restricted()?[['finance','💰','المكافآت']]:[])
         ].map(([id,icon,label])=>`
@@ -14656,7 +14683,7 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
       const trainees=ps.filter(p=>p.training_role==='trainee'&&p.participant_status==='eligible');
       t.innerHTML=`
         <div class="grid cols-3">
-          <div class="card"><div class="subtle">التنفيذ</div><strong>${ev.training_type==='central'?'مركزي':'إقليمي'} · ${ev.delivery_mode==='multiple'?'متعدد':'واحد'}</strong></div>
+          <div class="card"><div class="subtle">التنفيذ</div><strong>${trainingTypeArRC1L(ev.training_type)} · ${ev.delivery_mode==='multiple'?'متعدد':'واحد'}</strong>${trIsOnlineRC1L(ev)?`<div class="subtle">${trAttendFromArRC1L(ev.attend_from)}</div>`:''}</div>
           <div class="card"><div class="subtle">المكان</div><strong>${trainingVenueArRC1L(ev.venue_type)}</strong><div class="subtle">${esc(ev.location||'—')}</div></div>
           <div class="card"><div class="subtle">الوحدات</div><strong class="nums">${us.length}</strong></div>
           <div class="card"><div class="subtle">المتدربون</div><strong class="nums">${trainees.length}</strong></div>
@@ -14689,9 +14716,9 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
     if(tab==='units'){
       t.innerHTML=`
         <div class="v11-section-title">
-          <div><h3>${ev.training_type==='central'?'🧳 دفعات التدريب المركزي':'📍 نقاط التدريب الإقليمي'}</h3>
-          <div class="subtle">حدد المحافظات المشاركة في كل ${ev.training_type==='central'?'دفعة':'نقطة'}.</div></div>
-          ${canManage&&ev.attendance_status!=='closed'?`<button class="btn btn-amber btn-sm" onclick="openTrainingUnitModalRC1L(${jsa(eventId)})">+ ${ev.training_type==='central'?'دفعة':'نقطة تدريب'}</button>`:''}
+          <div><h3>${trIsOnlineRC1L(ev)?(trIsPointRC1L(ev)?'🏢 نقاط الحضور (المكاتب)':'📱 مجموعة الحضور أونلاين'):(trIsPointRC1L(ev)?'📍 نقاط التدريب الإقليمي':'🧳 دفعات التدريب المركزي')}</h3>
+          <div class="subtle">${trIsOnlineRC1L(ev)&&!trIsPointRC1L(ev)?'اعمل وحدة واحدة وحدد فيها كل المحافظات المشاركة؛ الحضور بيتسجّل عليها يوميًا.':`حدد المحافظات المشاركة في كل ${trIsPointRC1L(ev)?'نقطة':'دفعة'}.`}</div></div>
+          ${canManage&&ev.attendance_status!=='closed'?`<button class="btn btn-amber btn-sm" onclick="openTrainingUnitModalRC1L(${jsa(eventId)})">+ ${trIsPointRC1L(ev)?'نقطة':'دفعة'}</button>`:''}
         </div>
 
         ${us.length===0?'<div class="empty-state">لم يتم إنشاء وحدات تنفيذ بعد.</div>':`
@@ -14766,6 +14793,10 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
       `;
     }
 
+    if(tab==='sessions'){
+      await renderTrainingSessionsTabRC1(t,ev,!!canManage);
+    }
+
     if(tab==='finance'){
       t.innerHTML=`
         <div class="v11-note">
@@ -14808,6 +14839,239 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
   }
 }
 
+
+/* ===== جلسات التدريب الأونلاين والاجتماعات ===== */
+function trSessDateArRC1(d){ try{return new Date(d+'T00:00:00').toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});}catch(e){return d;} }
+function trTimeArRC1(t){ const [h,m]=String(t||'').split(':').map(Number); if(isNaN(h))return t||''; const pm=h>=12; return `${((h+11)%12)+1}:${String(m||0).padStart(2,'0')} ${pm?'م':'ص'}`; }
+async function renderTrainingSessionsTabRC1(t,ev,canManage){
+  t.innerHTML='<div class="empty-state"><span class="spinner"></span> جارِ تحميل الجلسات...</div>';
+  try{
+    const rows=await callRPC('get_training_sessions_v1',{p_event_id:ev.id})||[];
+    const days={};rows.forEach(r=>{(days[r.session_date]=days[r.session_date]||[]).push(r);});
+    const noLink=rows.filter(r=>!r.join_url).length;
+    t.innerHTML=`
+      <div class="v11-section-title">
+        <div><h3>🔗 جلسات ${ev.training_type==='meeting'?'الاجتماع':'التدريب الأونلاين'}</h3>
+        <div class="subtle">لكل يوم جلسة أو أكتر، ولكل جلسة رابطها. الباحث بيشوف زرار «انضم» في البوابة قبل الموعد بنص ساعة ولحد نهاية الجلسة.</div></div>
+        ${canManage?`<div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-amber btn-sm" onclick="openTrainingSessionModalRC1(${jsa(ev.id)})">+ جلسة</button>
+          ${rows.length?`<button class="btn btn-outline btn-sm" onclick="openTrainingSameLinkRC1(${jsa(ev.id)})">نفس الرابط لكل الجلسات</button>`:''}
+        </div>`:''}
+      </div>
+      ${noLink?`<div class="v11-note" style="background:#FBF2E1;">⚠️ فيه ${noLink} جلسة لسه من غير رابط.</div>`:''}
+      ${!rows.length?'<div class="empty-state">لسه مفيش جلسات. ابدأ بإضافة جلسة لكل يوم في فترة العملية.</div>':
+        Object.entries(days).map(([d,list])=>`
+        <div class="card" style="margin-bottom:12px;">
+          <h3 style="margin:0 0 8px;">${esc(trSessDateArRC1(d))}</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>الوقت</th><th>الجلسة</th><th>الرابط</th><th>دخلوا من البوابة</th><th></th></tr></thead>
+            <tbody>${list.map(r=>`<tr>
+              <td class="nums">${esc(trTimeArRC1(r.start_time))}<div class="subtle">${fmtNum(r.duration_min)} دقيقة</div></td>
+              <td>${esc(r.title||'—')}</td>
+              <td>${r.join_url?`<a href="${esc(r.join_url)}" target="_blank" rel="noopener" dir="ltr" style="word-break:break-all;">${esc(r.join_url.replace(/^https:\/\//,'').slice(0,40))}</a>`:'<span class="badge badge-amber">بدون رابط</span>'}</td>
+              <td><button class="link-btn" onclick="openTrainingSessionJoinsRC1(${jsa(r.id)})">${fmtNum(r.joined_count)} من ${fmtNum(r.participants_count)}</button></td>
+              <td>${canManage?`<button class="link-btn" onclick="openTrainingSessionModalRC1(${jsa(ev.id)},${jsa(r.id)})">تعديل</button>
+                ${r.joined_count?'':` · <button class="link-btn danger" onclick="deleteTrainingSessionRC1(${jsa(ev.id)},${jsa(r.id)})">حذف</button>`}`:''}</td>
+            </tr>`).join('')}</tbody>
+          </table></div>
+        </div>`).join('')}
+      <div class="v11-note">«دخلوا من البوابة» مؤشر بس إن الباحث ضغط «انضم». الحضور الرسمي بيتسجّل ويتعتمد من تبويب «الحضور اليومي» زي أي تدريب، والمكافأة بتتحسب عليه لو اتحددت فئة مكافأة.</div>`;
+    state.trainingSessionsCache=rows;
+  }catch(err){ t.innerHTML=`<div class="empty-state">${esc(err.message)}</div>`; }
+}
+async function openTrainingSessionModalRC1(eventId,sessionId=null){
+  const {data:ev}=await sb.from('training_events').select('id,start_date,end_date,training_type').eq('id',eventId).single();
+  const r=sessionId?(state.trainingSessionsCache||[]).find(x=>x.id===sessionId):null;
+  showModal('trainingSessionRC1Modal',`
+    <div class="modal-box">
+      <h3>${r?'✏️ تعديل جلسة':'+ جلسة جديدة'}</h3>
+      <div class="form-row">
+        <div class="field"><label>اليوم *</label><input id="ts_date" type="date" class="input" min="${ev.start_date}" max="${ev.end_date}" value="${r?.session_date||ev.start_date}"></div>
+        <div class="field"><label>الساعة *</label><input id="ts_time" type="time" class="input" value="${r?String(r.start_time).slice(0,5):'10:00'}"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label>المدة (دقيقة) *</label><input id="ts_dur" type="number" min="5" max="720" class="input" value="${r?.duration_min||90}"></div>
+        <div class="field"><label>عنوان الجلسة</label><input id="ts_title" class="input" value="${esc(r?.title||'')}" placeholder="شرح الاستمارة"></div>
+      </div>
+      <div class="field"><label>رابط الجلسة (Zoom / Meet / Teams)</label><input id="ts_url" class="input" dir="ltr" value="${esc(r?.join_url||'')}" placeholder="https://meet.google.com/..."></div>
+      <div class="subtle">ممكن تحفظ الجلسة من غير رابط وتضيفه بعدين.</div>
+      <div class="flex-end">
+        <button class="btn btn-outline" onclick="closeModal('trainingSessionRC1Modal')">إلغاء</button>
+        <button class="btn btn-primary" onclick="saveTrainingSessionRC1(${jsa(eventId)},${sessionId?jsa(sessionId):'null'})">💾 حفظ</button>
+      </div>
+    </div>`);
+}
+async function saveTrainingSessionRC1(eventId,sessionId){
+  try{
+    await callRPC('save_training_session_v1',{p_session_id:sessionId,p_event_id:eventId,
+      p_date:document.getElementById('ts_date').value,p_start:document.getElementById('ts_time').value,
+      p_duration:Number(document.getElementById('ts_dur').value||0),p_title:document.getElementById('ts_title').value,
+      p_url:document.getElementById('ts_url').value});
+    closeModal('trainingSessionRC1Modal');showToast('✅ تم حفظ الجلسة','success');
+    await openTrainingOperationTabRC1L('sessions');
+  }catch(e){showToast(e.message,'danger');}
+}
+function openTrainingSameLinkRC1(eventId){
+  showModal('trainingSameLinkRC1Modal',`
+    <div class="modal-box">
+      <h3>نفس الرابط لكل الجلسات</h3>
+      <div class="field"><label>الرابط *</label><input id="tsl_url" class="input" dir="ltr" placeholder="https://..."></div>
+      <label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" id="tsl_only_empty" checked> الجلسات اللي من غير رابط بس</label>
+      <div class="flex-end">
+        <button class="btn btn-outline" onclick="closeModal('trainingSameLinkRC1Modal')">إلغاء</button>
+        <button class="btn btn-primary" onclick="applySameLinkRC1(${jsa(eventId)})">تطبيق</button>
+      </div>
+    </div>`);
+}
+async function applySameLinkRC1(eventId){
+  const url=document.getElementById('tsl_url').value.trim();
+  const onlyEmpty=document.getElementById('tsl_only_empty').checked;
+  if(!/^https:\/\//i.test(url)) return showToast('الرابط لازم يبدأ بـ https://','danger');
+  try{
+    const rows=(state.trainingSessionsCache||[]).filter(r=>!onlyEmpty||!r.join_url);
+    for(const r of rows){
+      await callRPC('save_training_session_v1',{p_session_id:r.id,p_event_id:eventId,p_date:r.session_date,
+        p_start:String(r.start_time).slice(0,5),p_duration:r.duration_min,p_title:r.title,p_url:url});
+    }
+    closeModal('trainingSameLinkRC1Modal');showToast(`✅ اتحدّث ${rows.length} جلسة`,'success');
+    await openTrainingOperationTabRC1L('sessions');
+  }catch(e){showToast(e.message,'danger');}
+}
+async function deleteTrainingSessionRC1(eventId,sessionId){
+  if(!confirm('حذف الجلسة؟')) return;
+  try{await callRPC('delete_training_session_v1',{p_session_id:sessionId});showToast('تم الحذف','success');await openTrainingOperationTabRC1L('sessions');}
+  catch(e){showToast(e.message,'danger');}
+}
+async function openTrainingSessionJoinsRC1(sessionId){
+  try{
+    const rows=await callRPC('get_training_session_joins_v1',{p_session_id:sessionId})||[];
+    showModal('trainingJoinsRC1Modal',`
+      <div class="modal-box">
+        <h3>اللي ضغطوا «انضم» من البوابة (${fmtNum(rows.length)})</h3>
+        <div class="subtle" style="margin-bottom:8px;">مؤشر مساعد لتسجيل الحضور، مش بديل عنه.</div>
+        ${rows.length?`<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المحافظة</th><th>أول دخول</th><th>مرات</th></tr></thead>
+          <tbody>${rows.map(x=>`<tr><td>${esc(x.full_name)}</td><td>${esc(x.governorate||'—')}</td><td class="nums">${esc(fmtDateTime(x.first_joined_at))}</td><td class="nums">${fmtNum(x.join_count)}</td></tr>`).join('')}</tbody></table></div>`
+          :'<div class="empty-state">لسه محدش دخل.</div>'}
+        <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('trainingJoinsRC1Modal')">إغلاق</button></div>
+      </div>`);
+  }catch(e){showToast(e.message,'danger');}
+}
+
+/* ===== المواد التدريبية والفيديوهات ===== */
+const TR_MAT_MIMES={'application/pdf':'PDF','application/vnd.openxmlformats-officedocument.presentationml.presentation':'PowerPoint','application/vnd.ms-powerpoint':'PowerPoint','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'Word','application/msword':'Word','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'Excel','application/vnd.ms-excel':'Excel','image/jpeg':'صورة','image/png':'صورة'};
+async function renderTrainingMaterialsRC1(proj){
+  const body=document.getElementById('projectBody');
+  try{
+    const [rows,ops]=await Promise.all([
+      callRPC('get_training_materials_v1',{p_project_id:proj.id}),
+      callRPC(c1202Restricted()?'c1202_training_operations':'get_training_operations_v11',{p_project_id:proj.id,p_cycle_id:proj.project_mode==='recurring'?(state.activeCycleId||null):null})
+    ]);
+    const list=rows||[],can=list[0]?.can_manage??await callRPC('can_manage_project_training_v11',{p_project_id:proj.id}).catch(()=>false);
+    state.trainingOpsForMaterials=ops||[];
+    body.innerHTML=`
+      ${trainingHomeTabsRC1('materials')}
+      <div class="v11-section-title">
+        <div><h3>📚 المواد التدريبية والفيديوهات</h3>
+        <div class="subtle">بتظهر للباحثين المتسكّنين في المشروع في البوابة. لو المادة تبع عملية تدريب، بتظهر للمسجّلين فيها بس.</div></div>
+        ${can?`<div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-amber btn-sm" onclick="openTrainingMaterialModalRC1(${jsa(proj.id)},'file')">⬆️ رفع ملف</button>
+          <button class="btn btn-outline btn-sm" onclick="openTrainingMaterialModalRC1(${jsa(proj.id)},'video')">🎬 رابط فيديو</button>
+        </div>`:''}
+      </div>
+      ${!list.length?'<div class="empty-state">لسه مفيش مواد. ارفع دليل الباحث أو ضيف رابط فيديو شرح.</div>':`
+      <div class="card" style="padding:0;overflow:hidden;"><div class="table-wrap"><table>
+        <thead><tr><th>المادة</th><th>النوع</th><th>تظهر لـ</th><th>أضيفت</th><th></th></tr></thead>
+        <tbody>${list.map(m=>`<tr>
+          <td><strong>${esc(m.title)}</strong>${m.file_name&&m.file_name!==m.title?`<div class="subtle">${esc(m.file_name)}</div>`:''}</td>
+          <td>${m.kind==='video'?'🎬 فيديو':'📄 '+esc(TR_MAT_MIMES[m.mime_type]||'ملف')}${m.size_bytes?`<div class="subtle nums">${(Number(m.size_bytes)/1048576).toFixed(1)} MB</div>`:''}</td>
+          <td>${m.event_title?esc(m.event_title):'كل المشروع'}</td>
+          <td class="nums subtle">${fmtDate(m.created_at)}</td>
+          <td>${m.kind==='video'?`<a class="link-btn" href="${esc(m.url)}" target="_blank" rel="noopener">فتح</a>`:`<button class="link-btn" onclick="viewTrainingMaterialRC1(${jsa(m.id)})">فتح</button>`}
+            ${can?` · <button class="link-btn danger" onclick="deleteTrainingMaterialRC1(${jsa(m.id)})">حذف</button>`:''}</td>
+        </tr>`).join('')}</tbody></table></div></div>`}`;
+  }catch(err){showError('projectBody',err.message);}
+}
+function trainingHomeTabsRC1(active){
+  return `<div class="workspace-tabs" style="margin-bottom:12px;">
+    <button class="workspace-tab ${active==='ops'?'active':''}" onclick="openTrainingHomeTabRC1('ops')">🎓 عمليات التدريب</button>
+    <button class="workspace-tab ${active==='materials'?'active':''}" onclick="openTrainingHomeTabRC1('materials')">📚 المواد والفيديوهات</button>
+  </div>`;
+}
+async function openTrainingHomeTabRC1(tab){
+  state.trainingHomeTab=tab; state.activeTrainingOperationId=null;
+  await renderProjectTrainingV11Tab(state.activeProjectCache);
+}
+function openTrainingMaterialModalRC1(projectId,kind){
+  const ops=state.trainingOpsForMaterials||[];
+  showModal('trainingMaterialRC1Modal',`
+    <div class="modal-box">
+      <h3>${kind==='video'?'🎬 رابط فيديو تدريبي':'⬆️ رفع مادة تدريبية'}</h3>
+      <div class="field"><label>العنوان *</label><input id="tm_title" class="input" placeholder="${kind==='video'?'شرح الأسئلة 4 إلى 12':'دليل الباحث'}"></div>
+      ${kind==='video'?`<div class="field"><label>رابط الفيديو *</label><input id="tm_url" class="input" dir="ltr" placeholder="https://youtu.be/... أو رابط Google Drive"></div>
+        <div class="subtle">الأفضل يترفع على YouTube كـ«غير مدرج» أو على Drive، وتحط رابطه هنا.</div>`
+      :`<div class="field"><label>الملف * (PDF / PowerPoint / Word / Excel — لحد 15 ميجا)</label><input id="tm_file" type="file" class="input" accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"></div>`}
+      <div class="field"><label>تظهر لـ</label><select id="tm_event" class="input"><option value="">كل المتسكّنين في المشروع</option>
+        ${ops.map(o=>`<option value="${esc(o.id)}">المسجّلين في: ${esc(o.title)}</option>`).join('')}</select></div>
+      <div class="flex-end">
+        <button class="btn btn-outline" onclick="closeModal('trainingMaterialRC1Modal')">إلغاء</button>
+        <button class="btn btn-primary" id="tm_submit" onclick="saveTrainingMaterialRC1(${jsa(projectId)},${jsa(kind)})">💾 حفظ</button>
+      </div>
+    </div>`);
+}
+async function saveTrainingMaterialRC1(projectId,kind){
+  const title=document.getElementById('tm_title').value.trim();
+  const eventId=document.getElementById('tm_event').value||null;
+  const btn=document.getElementById('tm_submit');
+  if(!title) return showToast('اكتب العنوان','danger');
+  try{
+    if(kind==='video'){
+      await callRPC('save_training_video_v1',{p_project_id:projectId,p_event_id:eventId,p_title:title,p_url:document.getElementById('tm_url').value});
+    }else{
+      const file=document.getElementById('tm_file').files?.[0];
+      if(!file) return showToast('اختار الملف','danger');
+      if(!TR_MAT_MIMES[file.type]) return showToast('نوع الملف مش مدعوم','danger');
+      if(file.size>15*1024*1024) return showToast('الملف أكبر من 15 ميجا','danger');
+      assertWorkerMediaAppsScriptReady();
+      const {data:{session:cur}}=await sb.auth.getSession();
+      if(!cur?.access_token) throw new Error('انتهت جلسة الدخول');
+      btn.disabled=true;btn.innerHTML='<span class="spinner"></span> جارِ الرفع...';
+      const before=(await callRPC('get_training_materials_v1',{p_project_id:projectId})||[]).length;
+      const base64=await fileToBase64Only(file);
+      let respErr='';
+      fetch(WORKER_MEDIA_APPS_SCRIPT_URL,{method:'POST',credentials:'omit',body:new URLSearchParams({
+        action:'training_material_upload',request_id:'tm_'+Date.now(),access_token:cur.access_token,project_id:projectId,
+        event_id:eventId||'',title,original_name:file.name,mime_type:file.type,file_base64:base64})})
+        .then(async r=>{if((r.headers.get('content-type')||'').includes('application/json')){const j=await r.json();if(j&&j.ok===false)respErr=j.error||'فشل الرفع';}}).catch(()=>{});
+      const deadline=Date.now()+120000;let done=false;
+      do{await waitMs(2000);
+        const now=(await callRPC('get_training_materials_v1',{p_project_id:projectId})||[]).length;
+        if(now>before){done=true;break;}
+        if(respErr) throw new Error(respErr);
+      }while(Date.now()<deadline);
+      if(!done) throw new Error('ما اتأكدش رفع الملف. جرّب تاني بعد شوية.');
+    }
+    closeModal('trainingMaterialRC1Modal');showToast('✅ اتضافت المادة','success');
+    await renderTrainingMaterialsRC1(state.activeProjectCache);
+  }catch(e){showToast(e.message,'danger');if(btn){btn.disabled=false;btn.innerHTML='💾 حفظ';}}
+}
+async function deleteTrainingMaterialRC1(id){
+  if(!confirm('حذف المادة من البوابة؟ الملف نفسه هيفضل في فولدر Drive.')) return;
+  try{await callRPC('delete_training_material_v1',{p_id:id});showToast('تم الحذف','success');await renderTrainingMaterialsRC1(state.activeProjectCache);}
+  catch(e){showToast(e.message,'danger');}
+}
+async function viewTrainingMaterialRC1(id){
+  const w=window.open('','_blank');
+  try{
+    const {data:{session:cur}}=await sb.auth.getSession();
+    const r=await fetch(WORKER_MEDIA_APPS_SCRIPT_URL,{method:'POST',credentials:'omit',body:new URLSearchParams({action:'training_material_view',access_token:cur.access_token,material_id:id})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||'تعذر فتح الملف');
+    const bin=atob(j.base64),arr=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+    const url=URL.createObjectURL(new Blob([arr],{type:j.mime_type}));
+    if(w) w.location.href=url; else window.open(url,'_blank');
+  }catch(e){ if(w) w.close(); showToast(e.message,'danger'); }
+}
+
 async function syncTrainingParticipantsRC1L(eventId){
   if(c1202Restricted()) return showToast('غير مصرح بمزامنة المشاركين', 'danger');
   try{
@@ -14830,10 +15094,10 @@ async function openTrainingUnitModalRC1L(eventId,unitId=null){
 
     showModal('trainingUnitRC1LModal',`
       <div class="modal-box modal-xl">
-        <h3>${unitId?'✏️ تعديل':'+'} ${ev.training_type==='central'?'دفعة تدريب مركزي':'نقطة تدريب إقليمي'}</h3>
+        <h3>${unitId?'✏️ تعديل':'+'} ${trIsPointRC1L(ev)?(trIsOnlineRC1L(ev)?'نقطة حضور (مكتب)':'نقطة تدريب إقليمي'):(trIsOnlineRC1L(ev)?'مجموعة حضور أونلاين':'دفعة تدريب مركزي')}</h3>
         <div class="form-row">
           <div class="field"><label>الاسم</label><input id="tu_title" class="input" value="${esc(u?.title||'')}"></div>
-          ${ev.training_type==='regional'?`
+          ${trIsPointRC1L(ev)?`
             <div class="field"><label>محافظة تنفيذ التدريب *</label>
               <select id="tu_exec_gov" class="input"><option value="">— اختر —</option>
                 ${(govs||[]).map(g=>`<option value="${g.governorate_id}" ${Number(u?.execution_governorate_id)===Number(g.governorate_id)?'selected':''}>${esc(g.governorate_name)}</option>`).join('')}

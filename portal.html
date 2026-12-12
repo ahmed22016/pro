@@ -240,7 +240,7 @@ const curA=()=>{const as=S.data.assignments||[];return as.find(a=>a.id===S.proj)
 const SEV={minor:'بسيط',medium:'متوسط',major:'جسيم',critical:'حرج'};
 const ACT={penalty:'جزاء',reward:'إثابة',dismissal:'استبعاد من المشروع',replacement:'استبدال'};
 const NLV={good:'n-good',warn:'n-warn',info:'n-info'};
-const NIC={assign:'research',assign_end:'research',nominated:'research',training:'train',paid:'money',quality:'record',reward:'record',action:'record',badge:'badge',badge_exp:'badge',edit:'user',media:'user',nid:'user'};
+const NIC={training_new:'train',session_today:'train',material:'train',assign:'research',assign_end:'research',nominated:'research',training:'train',paid:'money',quality:'record',reward:'record',action:'record',badge:'badge',badge_exp:'badge',edit:'user',media:'user',nid:'user'};
 const isNew=n=>{const s=S.seenAt;return !s||new Date(n.at)>new Date(s);};
 const pct=w=>{const d=(w.full||0)+(w.partial||0)+(w.excluded||0);return w.total?Math.round(d*100/w.total):0;};
 const period=(a,b)=>`${esc(d8(a))}${b?' ← '+esc(d8(b)):''}`;
@@ -261,12 +261,12 @@ function shell(inner){
     </div>
     <div class="main">${inner}</div>
     <nav class="nav" aria-label="التنقل"><div class="in">
-      ${[['home','الرئيسية'],['research','أبحاثي'],['money','مستحقاتي'],['record','الجودة'],['badge','بطاقتي']].map(([k,l])=>`<button data-t="${k}" class="${S.tab===k||(k==='research'&&S.tab==='work')?'on':''}">${ic(I[k])}${l}</button>`).join('')}
+      ${[['home','الرئيسية'],['research','أبحاثي'],['money','مستحقاتي'],['record','الجودة'],['badge','بطاقتي']].map(([k,l])=>`<button data-t="${k}" class="${S.tab===k||(k==='research'&&(S.tab==='work'||S.tab==='train'))?'on':''}">${ic(I[k])}${l}</button>`).join('')}
     </div></nav></div>`;
 }
 function render(){
   if(S.pendingSeen&&S.tab!=='home'&&S.tab!=='notices'){S.seenAt=S.pendingSeen;S.pendingSeen=null;}
-  const view={home,research,work,money:moneyView,record:recordView,badge,me:meView,notices:noticesView}[S.tab]||home;
+  const view={home,research,work,money:moneyView,record:recordView,badge,me:meView,notices:noticesView,train:trainView}[S.tab]||home;
   $('root').innerHTML=shell(view(curA()));
   document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;render();window.scrollTo(0,0);});
   $('lo').onclick=logout;
@@ -278,6 +278,8 @@ function render(){
   document.querySelectorAll('[data-rt]').forEach(b=>b.onclick=()=>{S.rtab=b.dataset.rt;render();});
   document.querySelectorAll('[data-ct]').forEach(b=>b.onclick=()=>{S.ctab=b.dataset.ct;render();});
   document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{S.proj=b.dataset.pick;render();});
+  document.querySelectorAll('[data-join]').forEach(b=>b.onclick=()=>joinSession(b.dataset.join,b));
+  document.querySelectorAll('[data-mat]').forEach(b=>b.onclick=()=>openMaterial(b.dataset.mat,b));
   if(S.tab==='home'||S.tab==='notices')markSeen();
   if(S.tab==='badge'){const a=curA();if(a&&a.status==='active'){drawQR(a);if(S.media)paintAvatars();else mediaPost({action:'worker_media'}).then(o=>{S.media=o.media||[];paintAvatars();}).catch(()=>{});}}
 }
@@ -289,7 +291,7 @@ function markSeen(){
   seenTimer=setTimeout(async()=>{const r=await sb.rpc('worker_mark_notices_seen_v1');if(!r.error)S.pendingSeen=new Date().toISOString();},1500);
 }
 function noticeItem(n){
-  return `<button class="ntc ${NLV[n.level]||'n-info'}" ${go(['money','record','badge','me','research'].includes(n.go)?n.go:'research')}>
+  return `<button class="ntc ${NLV[n.level]||'n-info'}" ${go(['money','record','badge','me','research','train'].includes(n.go)?n.go:'research')}>
     <span class="ni">${ic(I[NIC[n.kind]]||I.bell)}</span>
     <span class="nb"><b>${esc(n.title)}${isNew(n)?' <i class="new">جديد</i>':''}</b>${n.body?`<small>${esc(n.body)}</small>`:''}<em>${esc(ago(n.at))}</em></span></button>`;
 }
@@ -306,6 +308,7 @@ function home(){
     ${top.length?`<div class="nlist">${top.map(noticeItem).join('')}</div>${ns.length>5?`<button class="link" style="color:var(--navy2)" ${go('notices')}>عرض كل التنبيهات (${num(ns.length)})</button>`:''}`
       :'<span style="font-size:13px;color:var(--muted)">مفيش تنبيهات جديدة. أي تسكين أو صرف أو ملاحظة هتظهرلك هنا.</span>'}
   </div>
+  ${trainCard()}
   ${as.length?`<div class="sec">بحثك الحالي</div>${as.map(a=>{const w=a.work||{},p=pct(w);return `<div class="card rc">
       <div class="rh"><b>${esc(a.project_name)}</b><span class="pill p-full">${esc(ROLE[a.role]||a.role||'')}</span></div>
       <small>${esc(a.governorate||'')}${a.slot_code?' · كود '+esc(a.slot_code):''}</small>
@@ -345,8 +348,10 @@ function research(){
       <small>${esc(a.governorate||'')} · ${period(a.start_date,a.end_date)}</small>
       ${w.total?`<small>الإنجاز: ${num(w.full)} كامل · ${num(w.partial)} جزئي · ${num(w.excluded)} مستبعد من ${num(w.total)}</small>`:''}</div>`;}).join('')
     :'<div class="card"><div class="empty">مفيش أبحاث سابقة.</div></div>';
+  const nT=(S.data.sessions||[]).length+(S.data.materials||[]).length;
   return `<div class="hero"><span class="lbl">أبحاثي</span>
-    <div class="chips" style="margin:0">${tabs.map(([k,l,n])=>`<button class="chip ${t===k?'on':''}" data-rt="${k}">${l} (${num(n)})</button>`).join('')}</div></div>
+    <div class="chips" style="margin:0">${tabs.map(([k,l,n])=>`<button class="chip ${t===k?'on':''}" data-rt="${k}">${l} (${num(n)})</button>`).join('')}</div>
+    ${nT?`<button class="btn ghost" ${go('train')} style="align-self:flex-start">${ic(I.train)} تدريبي والمواد</button>`:''}</div>
   <div style="display:flex;flex-direction:column;gap:12px;margin-top:14px">${body}</div>`;
 }
 function work(a){
@@ -394,6 +399,75 @@ function recordView(){
     <div class="chips" style="margin:0">${[['r','الإثابات',rew.length],['p','الجزاءات',pen.length]].map(([k,l,n])=>`<button class="chip ${t===k?'on':''}" data-ct="${k}">${l} (${num(n)})</button>`).join('')}</div></div>
   <div class="card" style="margin-top:14px">${list.length?list.map(x=>row(x,t==='p')).join(''):`<div class="empty">${t==='r'?'لسه مفيش إثابات':'مفيش جزاءات مسجّلة عليك 👏'}</div>`}</div>
   <div class="note">بيظهر هنا اللي اتعمد بس من إدارة المشروع، والمبالغ زي ما سجّلها المشروع كإجراء مالي.</div>`;
+}
+
+/* ---------- التدريب الأونلاين والاجتماعات والمواد ---------- */
+const TRT={online:'تدريب أونلاين',meeting:'اجتماع'};
+const t12=t=>{const [h,m]=String(t||'').split(':').map(Number);if(isNaN(h))return t||'';return `${((h+11)%12)+1}:${String(m||0).padStart(2,'0')} ${h>=12?'م':'ص'}`;};
+const dayAr=d=>{try{return new Date(d+'T00:00:00').toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});}catch(e){return d;}};
+function sessState(x){
+  if(x.attend_from==='office')return x.ended?['انتهت','p-pending']:['احضر في المكتب التابع ليك','p-partial'];
+  if(x.ended)return x.joined?['دخلت الجلسة','p-full']:['انتهت','p-pending'];
+  if(!x.has_link)return ['الرابط لسه ما اتحطش','p-partial'];
+  if(x.open)return ['متاحة دلوقتي','p-full'];
+  return ['بيفتح قبل الموعد بنص ساعة','p-pending'];
+}
+function sessRow(x){
+  const [t,c]=sessState(x);
+  const canJoin=x.open&&x.has_link&&x.attend_from!=='office';
+  return `<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="a"><b>${esc(t12(x.start))} · ${esc(x.title||x.event_title)}</b>
+    <small>${num(x.duration)} دقيقة</small></div>
+    ${canJoin?`<button class="btn pri" data-join="${esc(x.id)}">${ic(I.train)} انضم</button>`:`<span class="pill ${c}">${t}</span>`}</div>`;
+}
+function trainCard(){
+  const ss=(S.data.sessions||[]).filter(x=>!x.ended);
+  if(!ss.length)return '';
+  const x=ss[0];
+  return `<div class="sec">${x.open?'تدريبك دلوقتي':'تدريبك الجاي'}</div><div class="card rc">
+    <div class="rh"><b>${esc(x.event_title)}</b><span class="pill p-pending">${esc(TRT[x.event_type]||'تدريب')}</span></div>
+    <small>${esc(dayAr(x.date))} · ${esc(t12(x.start))}${x.title?' · '+esc(x.title):''}</small>
+    ${x.open&&x.has_link&&x.attend_from!=='office'?`<button class="btn pri" data-join="${esc(x.id)}" style="align-self:flex-start">${ic(I.train)} انضم للجلسة</button>`
+      :`<button class="btn ghost" ${go('train')} style="align-self:flex-start">التفاصيل</button>`}</div>`;
+}
+function trainView(){
+  const ss=S.data.sessions||[],mats=S.data.materials||[];
+  const evs={};ss.forEach(x=>{(evs[x.event_id]=evs[x.event_id]||{ev:x,days:{}}).days[x.date]=(evs[x.event_id].days[x.date]||[]).concat(x);});
+  const evList=Object.values(evs).sort((a,b)=>String(b.ev.event_start).localeCompare(String(a.ev.event_start)));
+  return `<div class="hero"><button class="link" style="color:var(--navy2)" ${go('research')}>→ رجوع لأبحاثي</button>
+    <span class="t">تدريبي</span><span style="font-size:13px;color:var(--muted)">التدريبات الأونلاين والاجتماعات والمواد التدريبية.</span></div>
+  ${evList.length?evList.map(({ev,days})=>`<div class="sec">${esc(ev.event_title)}</div><div class="card">
+      <div class="li"><div class="a"><b>${esc(TRT[ev.event_type]||'تدريب')}</b><small>${ev.attend_from==='office'?'الحضور من المكتب التابع ليك':'الحضور من موبايلك أو جهازك'} · ${esc(d8(ev.event_start))}${ev.event_end&&ev.event_end!==ev.event_start?' ← '+esc(d8(ev.event_end)):''}</small></div>
+      <span class="pill p-full">حضور ${num(ev.attended_days)} يوم</span></div>
+      ${Object.entries(days).map(([d,list])=>`<div style="padding:8px 14px 0;font-size:13px;font-weight:700;color:var(--navy2)">${esc(dayAr(d))}</div>${list.map(sessRow).join('')}`).join('')}
+    </div>`).join(''):'<div class="card" style="margin-top:14px"><div class="empty">مفيش تدريب أونلاين أو اجتماعات ليك دلوقتي.</div></div>'}
+  <div class="sec">المواد التدريبية</div>
+  <div class="card">${mats.length?mats.map(m=>`<div class="li"><div class="a"><b>${m.kind==='video'?'🎬':'📄'} ${esc(m.title)}</b><small>${m.event_title?esc(m.event_title):'للمشروع كله'} · ${esc(d8(m.at))}</small></div>
+      <button class="btn ghost" data-mat="${esc(m.id)}">${m.kind==='video'?'تشغيل':'فتح'}</button></div>`).join(''):'<div class="empty">لسه مفيش مواد.</div>'}</div>
+  <div class="note">الحضور الرسمي بيسجّله المشرف. ضغطة «انضم» بتوصلك للجلسة وبتتسجّل كمؤشر إنك دخلت.</div>`;
+}
+async function joinSession(id,btn){
+  const w=window.open('','_blank');
+  if(btn)btn.disabled=true;
+  try{
+    const r=await sb.rpc('worker_join_session_v1',{p_session_id:id});
+    if(r.error)throw r.error;
+    if(w)w.location.href=r.data;else location.href=r.data;
+    const x=(S.data.sessions||[]).find(s=>s.id===id);if(x)x.joined=true;
+  }catch(e){if(w)w.close();toast(errAr(e));}
+  finally{if(btn)btn.disabled=false;}
+}
+async function openMaterial(id,btn){
+  const m=(S.data.materials||[]).find(x=>x.id===id);if(!m)return;
+  if(m.kind==='video'){window.open(m.url,'_blank','noopener');return;}
+  const w=window.open('','_blank');
+  if(btn){btn.disabled=true;btn.textContent='جارِ الفتح...';}
+  try{
+    const o=await mediaPost({action:'training_material_view',material_id:id});
+    const bin=atob(o.base64),arr=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+    const url=URL.createObjectURL(new Blob([arr],{type:o.mime_type}));
+    if(w)w.location.href=url;else window.open(url,'_blank');
+  }catch(e){if(w)w.close();toast(e.message||'تعذر فتح الملف');}
+  finally{if(btn){btn.disabled=false;btn.textContent='فتح';}}
 }
 function badge(){
   const as=actA();
