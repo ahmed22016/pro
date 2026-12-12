@@ -3091,6 +3091,7 @@ function canExportWorkerRegistry(){ return ['admin','project_manager','region','
 // تصدير الإطار: الدالة get_project_frame_v11 بتقصر كل مستخدم على محافظاته
 function canExportFrame(){ return !c1202Restricted() || ['region','office'].includes(profile?.role); }
 function canExportWorkers(){ return ['admin','project_manager'].includes(profile?.role); }
+function canExportAssignmentRoster(){ return ['admin','project_manager','region','office'].includes(profile?.role); }
 function canViewWorkerAssignments(){ return ['admin','project_manager','region','office','followup'].includes(profile?.role); }
 function canViewWorkerFinance(){ return ['admin','project_manager','region','followup'].includes(profile?.role); }
 function canUploadWorkerMedia(){ return ['admin','region','office'].includes(profile?.role); }
@@ -3867,6 +3868,8 @@ function c1202CanFinance(){return !c1202Restricted() && (profile?.role==='admin'
 function c1202CanProjectLog(){return profile?.role==='admin' || profile?.role==='project_manager';}
 function c1202AssertExport(filename){
  if(!c1202Restricted()) return true;
+ // مشرف الإقليم ومسؤول المكتب: البيانات اللي بتتصدّر أصلًا مقصورة على محافظاتهم من السيرفر
+ if(['region','office'].includes(profile?.role)) return true;
  if(/^موقف_التنفيذ_/.test(String(filename||''))) return true;
  showToast('صلاحيتك تسمح بتصدير موقف التنفيذ فقط','danger');return false;
 }
@@ -11305,7 +11308,7 @@ async function exportWorkersExcel(){
 }
 
 function assignmentExportButton(projectId){
-  if(!canExportWorkers()) return '';
+  if(!canExportAssignmentRoster()) return '';
   return `<button class="btn btn-outline btn-sm" onclick="exportAssignmentRoster(${jsq(projectId)},this)">تصدير التسكين Excel</button>`+
     (canExportAssignmentMedia() ? ` <button class="btn btn-outline btn-sm" title="الصورة الشخصية + البطاقة وجه وظهر لكل المسكّنين حاليًا — ملف ZIP" onclick="exportAssignmentMedia(${jsq(projectId)},this)">🖼️ تصدير الصور</button>` : '');
 }
@@ -11410,7 +11413,7 @@ async function exportAssignmentMedia(projectId,button){
 }
 
 async function exportAssignmentRoster(projectId,button){
-  if(!canExportWorkers()) return showToast('غير مصرح بتصدير بيانات المشتغلين','danger');
+  if(!canExportAssignmentRoster()) return showToast('غير مصرح بتصدير بيانات المشتغلين','danger');
   if(button.disabled) return;
   button.disabled=true;
   try{
