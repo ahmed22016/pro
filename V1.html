@@ -4404,6 +4404,9 @@ async function doLogin(){
   if(!email || !password){
     return showToast('املأ البيانات كاملة', 'danger');
   }
+    if(/^[0-9٠-٩]{14}$/.test(email)){
+    return showToast('الدخول هنا للموظفين فقط. الباحثون يدخلون من بوابة المشتغل: ' + WORKER_PORTAL_URL, 'danger');
+  }
   
   const btn = document.getElementById('btnLogin');
   btn.disabled = true;
