@@ -504,8 +504,8 @@ function meView(){
   const brow=k=>`<div class="er" id="er_${k}"><div class="ev"><span>${FLD[k]}</span><b>${me[k]?'أيوه':'لأ'}</b></div>
       <button type="button" class="eb" data-edit="${k}" aria-label="تعديل ${FLD[k]}">✏️ تعديل</button>
       <div class="ei" hidden><label class="ck"><input type="checkbox" id="f_${k}" ${me[k]?'checked':''}> ${FLD[k]}</label><button type="button" class="eb" data-undo="${k}">إلغاء</button></div></div>`;
-  return `${S.data.api!==2?'<div class="banner rej" style="margin-top:-30px;position:relative">قاعدة البيانات محتاجة تتحدّث (ملف portal_v1.sql الأخير) — بعض البيانات مش هتظهر.</div>':''}
-  <div class="hero" ${S.data.api!==2?'style="margin-top:12px"':''}><span class="lbl">بياناتي</span><span class="t">${esc(me.full_name||'')}</span>
+  return `${S.data.api<2?'<div class="banner rej" style="margin-top:-30px;position:relative">قاعدة البيانات محتاجة تتحدّث (ملف portal_v1.sql الأخير) — بعض البيانات مش هتظهر.</div>':''}
+  <div class="hero" ${S.data.api<2?'style="margin-top:12px"':''}><span class="lbl">بياناتي</span><span class="t">${esc(me.full_name||'')}</span>
     <span style="font-size:13px;color:var(--muted)">اضغط «تعديل» قدام البيان اللي عايز تغيّره. التعديل بيروح للإدارة تراجعه.</span></div>
   ${pend?`<div class="banner pend"><b>عندك طلب تعديل قيد المراجعة</b> (${esc(d8(er.created_at))})${chg(er.changes)}
     <button class="btn ghost" id="cx" style="margin-top:8px;min-height:40px">إلغاء الطلب</button></div>`:''}
