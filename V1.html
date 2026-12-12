@@ -5742,6 +5742,8 @@ async function renderWorkerDetail(){
       
       ${renderWorkerMediaCard(w.id, mediaMap)}
 
+      ${canManageWorkerAccount() ? `<div class="card" id="workerAccountCard"><h3>🔐 حساب بوابة المشتغل</h3><div class="subtle">جارِ التحميل...</div></div>` : ''}
+
       <div class="card" style="${canViewWorkerAssignments() ? '' : 'display:none;'}">
         <h3>🔗 التسكينات (${(assignments||[]).length})</h3>
         ${(assignments||[]).length === 0 ? `
@@ -5819,9 +5821,66 @@ async function renderWorkerDetail(){
         `}
       </div>
     `;
+    if(canManageWorkerAccount()) loadWorkerAccountCard(w);
   } catch(err) {
     showError('content', err.message);
   }
+}
+
+/* ===== حساب بوابة المشتغل (الدخول بالرقم القومي) ===== */
+function canManageWorkerAccount(){ return ['admin','region','office'].includes(profile?.role); }
+function workerDefaultPassword(nid){ return 'Capmas@' + String(nid||'').replace(/\D/g,'').slice(-4); }
+async function loadWorkerAccountCard(w){
+  const box = document.getElementById('workerAccountCard');
+  if(!box) return;
+  let st = null, err = '';
+  try { st = await callRPC('get_worker_account_status_v1', { p_individual_id: w.id }); }
+  catch(e){ err = e.message; }
+  if(document.getElementById('workerAccountCard') !== box) return;
+  const nid = String(w.national_id||'').replace(/\D/g,'');
+  const login = `<tr><td class="subtle">اسم الدخول</td><td class="nums">${esc(nid)} <span class="subtle">(الرقم القومي)</span></td></tr>
+    <tr><td class="subtle">كلمة السر الأولى</td><td class="nums">${esc(workerDefaultPassword(nid))}</td></tr>`;
+  let body;
+  if(err){
+    body = `<div class="subtle">تعذر تحميل حالة الحساب: ${esc(err)}</div>`;
+  } else if(!st || !st.has_account){
+    body = `<div style="margin-bottom:10px;"><span class="badge badge-muted">لا يوجد حساب</span></div>
+      <table style="font-size:13px;">${login}</table>
+      ${w.status === 'active'
+        ? `<button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="createWorkerAccount(${jsa(w.id)},${jsq(w.full_name)})">➕ إنشاء حساب</button>`
+        : `<div class="subtle" style="margin-top:10px;">إنشاء الحساب متاح للمشتغل النشط فقط.</div>`}`;
+  } else {
+    body = `<div style="margin-bottom:10px;">
+        <span class="badge badge-success">الحساب مفعّل</span>
+        ${st.must_change_password
+          ? '<span class="badge badge-amber" style="margin-right:6px;">لم يغيّر كلمة السر الأولى بعد</span>'
+          : '<span class="badge badge-teal" style="margin-right:6px;">غيّر كلمة السر</span>'}
+      </div>
+      <table style="font-size:13px;">
+        ${login}
+        <tr><td class="subtle">تاريخ الإنشاء</td><td class="nums">${st.linked_at ? fmtDate(st.linked_at) : '—'}</td></tr>
+        <tr><td class="subtle">آخر دخول</td><td class="nums">${st.last_sign_in_at ? fmtDateTime(st.last_sign_in_at) : 'لم يدخل بعد'}</td></tr>
+        <tr><td class="subtle">آخر إعادة تعيين</td><td class="nums">${st.password_reset_at ? fmtDateTime(st.password_reset_at) : '—'}</td></tr>
+      </table>
+      <button class="btn btn-outline btn-sm" style="margin-top:10px;" onclick="resetWorkerAccountPassword(${jsa(w.id)},${jsq(w.full_name)})">🔑 إعادة تعيين كلمة السر</button>`;
+  }
+  box.innerHTML = `<h3>🔐 حساب بوابة المشتغل</h3>${body}`;
+}
+async function createWorkerAccount(workerId, fullName){
+  if(!confirm(`إنشاء حساب دخول لبوابة المشتغل لـ "${fullName}"؟\nالدخول بالرقم القومي، وكلمة السر الأولى Capmas@ + آخر 4 أرقام من الرقم القومي، ويُطلب منه تغييرها أول مرة.`)) return;
+  try {
+    const msg = await callRPC('admin_create_worker_account_v1', { p_individual_id: workerId });
+    showToast('✅ ' + (msg || 'تم إنشاء الحساب'), 'success');
+    route();
+  } catch(e){ showToast(e.message, 'danger'); }
+}
+async function resetWorkerAccountPassword(workerId, fullName){
+  if(!confirm(`إعادة كلمة سر "${fullName}" للكلمة الأولى؟\nسيتم تسجيل خروجه من كل الأجهزة، ويُطلب منه تغييرها عند الدخول.`)) return;
+  try {
+    const msg = await callRPC('admin_reset_worker_password_v1', { p_individual_id: workerId });
+    showToast('✅ ' + (msg || 'تمت إعادة التعيين'), 'success');
+    route();
+  } catch(e){ showToast(e.message, 'danger'); }
 }
 
 async function openWorkerInterviewRequest(workerId){
