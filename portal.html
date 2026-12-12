@@ -445,6 +445,35 @@ function drawQR(a){const el=$('qr');if(!el||!a?.badge)return;try{new QRCode(el,{
 
 sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT'&&S.data){S.data=null;}});
 try{if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('stat-sw.js',{scope:'./'}).catch(()=>{});}catch(_){}
+
+/* ---------- زرار تثبيت التطبيق ---------- */
+(function(){
+  var deferred=null, KEY='portalInstallDismissed';
+  function standalone(){try{return matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;}catch(e){return false;}}
+  function dismissed(){try{return localStorage.getItem(KEY)==='1';}catch(e){return false;}}
+  function isIOS(){return /iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);}
+  function removeBtn(){var b=document.getElementById('portalInstallBtn');if(b)b.remove();}
+  function showBtn(ios){
+    if(standalone()||dismissed()||document.getElementById('portalInstallBtn'))return;
+    var w=document.createElement('div');w.id='portalInstallBtn';
+    w.style.cssText='position:fixed;bottom:16px;left:16px;right:auto;z-index:9999;display:flex;align-items:center;gap:8px;max-width:calc(100% - 32px);background:#0b2545;color:#fff;border-radius:24px;padding:9px 10px 9px 14px;box-shadow:0 4px 14px rgba(0,0,0,.3);font-family:inherit;font-size:14px';
+    var go=document.createElement('button');go.type='button';
+    go.style.cssText='background:none;border:0;color:#fff;font:inherit;cursor:pointer;padding:0;text-align:right';
+    go.textContent=ios?'📲 للتثبيت: اضغط زر المشاركة ⬆️ ثم «إضافة إلى الشاشة الرئيسية»':'📲 تثبيت تطبيق البوابة';
+    go.onclick=function(){
+      if(ios||!deferred)return;
+      deferred.prompt();
+      deferred.userChoice.then(function(r){if(r&&r.outcome==='accepted'&&typeof toast==='function')toast('✅ تم تثبيت بوابة المشتغل');deferred=null;removeBtn();}).catch(removeBtn);
+    };
+    var x=document.createElement('button');x.type='button';x.textContent='✕';x.title='إخفاء';
+    x.style.cssText='background:rgba(255,255,255,.15);border:0;color:#fff;border-radius:50%;width:22px;height:22px;flex:none;cursor:pointer;font-size:12px;line-height:22px;padding:0';
+    x.onclick=function(){try{localStorage.setItem(KEY,'1');}catch(e){}removeBtn();};
+    w.appendChild(go);w.appendChild(x);document.body.appendChild(w);
+  }
+  addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferred=e;showBtn(false);});
+  addEventListener('appinstalled',function(){deferred=null;removeBtn();});
+  if(isIOS()&&!standalone())setTimeout(function(){showBtn(true);},1500);
+})();
 boot();
 </script>
 </body>
