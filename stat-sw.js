@@ -18,7 +18,7 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.mode !== 'navigate') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || !/\/V1(\.html)?$/.test(url.pathname)) return;
+  if (url.origin !== self.location.origin || !/\/(V1|portal)(\.html)?$/.test(url.pathname)) return;
   event.respondWith(
     fetch(req).catch(() => new Response(OFFLINE_HTML, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }))
   );
