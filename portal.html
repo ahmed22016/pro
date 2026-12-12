@@ -303,11 +303,13 @@ function ago(v){
 }
 function home(){
   const ns=S.data.notices||[],as=curList(),cands=upList();
-  const top=ns.slice(0,5);
-  return `<div class="hero"><span class="lbl">التنبيهات</span>
-    ${top.length?`<div class="nlist">${top.map(noticeItem).join('')}</div>${ns.length>5?`<button class="link" style="color:var(--navy2)" ${go('notices')}>عرض كل التنبيهات (${num(ns.length)})</button>`:''}`
-      :'<span style="font-size:13px;color:var(--muted)">مفيش تنبيهات جديدة. أي تسكين أو صرف أو ملاحظة هتظهرلك هنا.</span>'}
-  </div>
+  const fresh=ns.filter(isNew).slice(0,5);
+  return `${fresh.length?`<div class="hero"><span class="lbl">تنبيهات جديدة (${num(ns.filter(isNew).length)})</span>
+    <div class="nlist">${fresh.map(noticeItem).join('')}</div>
+    <button class="link" style="color:var(--navy2)" ${go('notices')}>كل التنبيهات</button></div>`
+    :`<div class="hero" style="flex-direction:row;align-items:center;justify-content:space-between;padding:12px 16px">
+      <span style="font-size:13px;color:var(--muted)">مفيش تنبيهات جديدة</span>
+      ${ns.length?`<button class="link" style="color:var(--navy2);padding:0" ${go('notices')}>كل التنبيهات (${num(ns.length)})</button>`:''}</div>`}
   ${trainCard()}
   ${as.length?`<div class="sec">بحثك الحالي</div>${as.map(a=>{const w=a.work||{},p=pct(w);return `<div class="card rc">
       <div class="rh"><b>${esc(a.project_name)}</b><span class="pill p-full">${esc(ROLE[a.role]||a.role||'')}</span></div>
