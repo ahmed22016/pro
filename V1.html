@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Unified Work Platform · V1.0 · build C1.22.11 + Finance V3 + Job grades + PWA + export perms + media export + dark print + badge V2 settings (2026-12-11b) · TEST candidate — not approved for production -->
+<!-- Unified Work Platform · V1.0 · build C1.22.11 · approved 2026-12-11 + worker portal (accounts, edit requests, media requests) — TEST candidate 2026-12-11 -->
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -5574,6 +5574,47 @@ function setWorkerType(t){ state.workerTypeFilter = t; state.workerPage = 1; ren
 function setWorkerFieldFilter(v){ state.workerFieldFilter = v; state.workerPage = 1; renderWorkersResultsArea(); }
 function setWorkerPage(p){ state.workerPage = p; renderWorkersResultsArea(); }
 
+/* ===== حساب بوابة المشتغل (إنشاء + إعادة تعيين كلمة السر) ===== */
+const WORKER_PORTAL_URL='https://ahmed22016.github.io/pro/portal.html';
+function canManageWorkerPortal(){ return ['admin','region','office'].includes(profile?.role); }
+async function loadWorkerPortalCard(individualId){
+  const box=document.getElementById('workerPortalCard'); if(!box) return;
+  let st=null, missing=false;
+  try{ st=await callRPC('get_worker_account_status_v1',{p_individual_id:individualId}); }
+  catch(err){ missing=/get_worker_account_status_v1|schema cache|PGRST202/.test(String(err?.message||err)); if(!missing){ box.innerHTML=`<h3>🔑 حساب بوابة المشتغل</h3><div class="subtle">${esc(err?.message||err)}</div>`; return; } }
+  if(!document.body.contains(box)) return;
+  if(missing){ box.innerHTML=`<h3>🔑 حساب بوابة المشتغل</h3><div class="subtle">لازم يتشغّل ملف portal_v1.sql على القاعدة الأول.</div>`; return; }
+  const fmt=v=>v?fmtDate(v):'—';
+  box.innerHTML=`
+    <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
+      <h3 style="margin:0;">🔑 حساب بوابة المشتغل</h3>
+      ${st?.has_account
+        ?`<button class="btn btn-amber btn-sm" onclick="resetWorkerPortalPassword(${jsa(individualId)},this)">🔄 إعادة تعيين كلمة السر</button>`
+        :`<button class="btn btn-primary btn-sm" onclick="createWorkerPortalAccount(${jsa(individualId)},this)">➕ إنشاء حساب الدخول</button>`}
+    </div>
+    ${st?.has_account?`
+      <table style="font-size:13px;margin-top:8px;">
+        <tr><td class="subtle" style="width:180px;">الحالة</td><td>${st.must_change_password?'<span class="badge badge-amber">لم يغيّر كلمة السر الأولى بعد</span>':'<span class="badge badge-success">مفعّل</span>'}</td></tr>
+        <tr><td class="subtle">آخر دخول</td><td class="nums">${fmt(st.last_sign_in_at)}</td></tr>
+        <tr><td class="subtle">آخر إعادة تعيين</td><td class="nums">${fmt(st.password_reset_at)}</td></tr>
+      </table>`:`<div class="subtle" style="margin-top:8px;">المشتغل ملوش حساب. اسم الدخول هيبقى رقمه القومي، وكلمة السر الأولى Capmas@ + آخر 4 أرقام منه، ولازم يغيّرها في أول دخول.</div>`}
+    <div class="subtle" style="margin-top:8px;">رابط البوابة: <span class="nums" dir="ltr">${esc(WORKER_PORTAL_URL)}</span></div>`;
+}
+async function createWorkerPortalAccount(individualId,btn){
+  if(!confirm('إنشاء حساب دخول لبوابة المشتغل؟ اسم الدخول = الرقم القومي، وكلمة السر الأولى Capmas@ + آخر 4 أرقام منه.')) return;
+  if(btn) btn.disabled=true;
+  try{ const msg=await callRPC('admin_create_worker_account_v1',{p_individual_id:individualId}); showToast('✅ '+(msg||'تم إنشاء الحساب'),'success'); }
+  catch(err){ showToast('تعذر إنشاء الحساب: '+(err?.message||err),'danger'); }
+  finally{ if(btn) btn.disabled=false; loadWorkerPortalCard(individualId); }
+}
+async function resetWorkerPortalPassword(individualId,btn){
+  if(!confirm('إرجاع كلمة السر للكلمة الأولى (Capmas@ + آخر 4 أرقام من الرقم القومي)؟ المشتغل هيتطلّع من كل الأجهزة ولازم يغيّرها أول ما يدخل.')) return;
+  if(btn) btn.disabled=true;
+  try{ const msg=await callRPC('admin_reset_worker_password_v1',{p_individual_id:individualId}); showToast('✅ '+(msg||'تمت إعادة التعيين'),'success'); }
+  catch(err){ showToast('تعذرت إعادة التعيين: '+(err?.message||err),'danger'); }
+  finally{ if(btn) btn.disabled=false; loadWorkerPortalCard(individualId); }
+}
+
 async function renderWorkerDetail(){
   if(!canViewWorkers()) return showError('content', 'غير مصرح لك بعرض بيانات المشتغل');
   setBreadcrumb([
@@ -5742,7 +5783,7 @@ async function renderWorkerDetail(){
       
       ${renderWorkerMediaCard(w.id, mediaMap)}
 
-      ${canManageWorkerAccount() ? `<div class="card" id="workerAccountCard"><h3>🔐 حساب بوابة المشتغل</h3><div class="subtle">جارِ التحميل...</div></div>` : ''}
+      ${canManageWorkerPortal() ? (queueMicrotask(()=>loadWorkerPortalCard(w.id)), `<div class="card" id="workerPortalCard"><h3>🔑 حساب بوابة المشتغل</h3><div class="subtle"><span class="spinner"></span> جارِ التحميل...</div></div>`) : ''}
 
       <div class="card" style="${canViewWorkerAssignments() ? '' : 'display:none;'}">
         <h3>🔗 التسكينات (${(assignments||[]).length})</h3>
@@ -5821,66 +5862,9 @@ async function renderWorkerDetail(){
         `}
       </div>
     `;
-    if(canManageWorkerAccount()) loadWorkerAccountCard(w);
   } catch(err) {
     showError('content', err.message);
   }
-}
-
-/* ===== حساب بوابة المشتغل (الدخول بالرقم القومي) ===== */
-function canManageWorkerAccount(){ return ['admin','region','office'].includes(profile?.role); }
-function workerDefaultPassword(nid){ return 'Capmas@' + String(nid||'').replace(/\D/g,'').slice(-4); }
-async function loadWorkerAccountCard(w){
-  const box = document.getElementById('workerAccountCard');
-  if(!box) return;
-  let st = null, err = '';
-  try { st = await callRPC('get_worker_account_status_v1', { p_individual_id: w.id }); }
-  catch(e){ err = e.message; }
-  if(document.getElementById('workerAccountCard') !== box) return;
-  const nid = String(w.national_id||'').replace(/\D/g,'');
-  const login = `<tr><td class="subtle">اسم الدخول</td><td class="nums">${esc(nid)} <span class="subtle">(الرقم القومي)</span></td></tr>
-    <tr><td class="subtle">كلمة السر الأولى</td><td class="nums">${esc(workerDefaultPassword(nid))}</td></tr>`;
-  let body;
-  if(err){
-    body = `<div class="subtle">تعذر تحميل حالة الحساب: ${esc(err)}</div>`;
-  } else if(!st || !st.has_account){
-    body = `<div style="margin-bottom:10px;"><span class="badge badge-muted">لا يوجد حساب</span></div>
-      <table style="font-size:13px;">${login}</table>
-      ${w.status === 'active'
-        ? `<button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="createWorkerAccount(${jsa(w.id)},${jsq(w.full_name)})">➕ إنشاء حساب</button>`
-        : `<div class="subtle" style="margin-top:10px;">إنشاء الحساب متاح للمشتغل النشط فقط.</div>`}`;
-  } else {
-    body = `<div style="margin-bottom:10px;">
-        <span class="badge badge-success">الحساب مفعّل</span>
-        ${st.must_change_password
-          ? '<span class="badge badge-amber" style="margin-right:6px;">لم يغيّر كلمة السر الأولى بعد</span>'
-          : '<span class="badge badge-teal" style="margin-right:6px;">غيّر كلمة السر</span>'}
-      </div>
-      <table style="font-size:13px;">
-        ${login}
-        <tr><td class="subtle">تاريخ الإنشاء</td><td class="nums">${st.linked_at ? fmtDate(st.linked_at) : '—'}</td></tr>
-        <tr><td class="subtle">آخر دخول</td><td class="nums">${st.last_sign_in_at ? fmtDateTime(st.last_sign_in_at) : 'لم يدخل بعد'}</td></tr>
-        <tr><td class="subtle">آخر إعادة تعيين</td><td class="nums">${st.password_reset_at ? fmtDateTime(st.password_reset_at) : '—'}</td></tr>
-      </table>
-      <button class="btn btn-outline btn-sm" style="margin-top:10px;" onclick="resetWorkerAccountPassword(${jsa(w.id)},${jsq(w.full_name)})">🔑 إعادة تعيين كلمة السر</button>`;
-  }
-  box.innerHTML = `<h3>🔐 حساب بوابة المشتغل</h3>${body}`;
-}
-async function createWorkerAccount(workerId, fullName){
-  if(!confirm(`إنشاء حساب دخول لبوابة المشتغل لـ "${fullName}"؟\nالدخول بالرقم القومي، وكلمة السر الأولى Capmas@ + آخر 4 أرقام من الرقم القومي، ويُطلب منه تغييرها أول مرة.`)) return;
-  try {
-    const msg = await callRPC('admin_create_worker_account_v1', { p_individual_id: workerId });
-    showToast('✅ ' + (msg || 'تم إنشاء الحساب'), 'success');
-    route();
-  } catch(e){ showToast(e.message, 'danger'); }
-}
-async function resetWorkerAccountPassword(workerId, fullName){
-  if(!confirm(`إعادة كلمة سر "${fullName}" للكلمة الأولى؟\nسيتم تسجيل خروجه من كل الأجهزة، ويُطلب منه تغييرها عند الدخول.`)) return;
-  try {
-    const msg = await callRPC('admin_reset_worker_password_v1', { p_individual_id: workerId });
-    showToast('✅ ' + (msg || 'تمت إعادة التعيين'), 'success');
-    route();
-  } catch(e){ showToast(e.message, 'danger'); }
 }
 
 async function openWorkerInterviewRequest(workerId){
@@ -30722,6 +30706,14 @@ async function renderGovernorateDetail(){
  }catch(e){showError('content',e.message);}
 }
 
+const EDIT_FIELD_AR={full_name:'الاسم',phone:'الموبايل',phone2:'موبايل بديل',office_name:'المكتب',address:'العنوان',qualification:'المؤهل',college:'الكلية',specialization:'التخصص',grad_year:'سنة التخرج',internal_employee_code:'الرقم الكودي',contract_type:'نوع التعاقد',gender:'النوع',can_work_outside_residence:'يعمل بعيدًا عن السكن',can_work_outside_governorate:'يعمل خارج المحافظة',can_work_holidays:'يعمل في الإجازات',fully_available:'متفرغ بالكامل',health_note:'ملاحظة صحية',interview_notes:'ملاحظات المقابلة',interview_done:'المقابلة',national_id_expiry_date:'انتهاء البطاقة'};
+function editChangesHtml(ch){
+  if(!ch||typeof ch!=='object') return '';
+  const src=ch._source==='worker_portal'?'<span class="badge badge-teal" style="margin-bottom:4px;">📱 من المشتغل عبر البوابة</span>':'';
+  const rows=Object.entries(ch).filter(([k])=>k!=='_source').map(([k,v])=>`<div>${esc(EDIT_FIELD_AR[k]||k)}: <b>${typeof v==='boolean'?(v?'نعم':'لا'):esc(v)}</b></div>`).join('');
+  return `<div>${src}${rows}</div>`;
+}
+
 async function renderRequestsHub(){
  if(!['admin','project_manager','region','office'].includes(profile.role))
    return showError('content','لا توجد صلاحية لدخول مركز الطلبات');
@@ -30761,7 +30753,7 @@ async function renderRequestsHub(){
       <td><b>${esc(r.project||r.individual||'طلب')}</b>
       <div class="subtle">${tab==='seating'?(r.request_type==='end'?'⏹️ طلب إنهاء':'🔗 طلب تسكين')+' · ':''}${esc(r.code||r.change_type||'')}</div></td>
       <td class="subtle">${esc(r.individual||r.requested_by||'')}
-      ${r.changes?`<div>${esc(JSON.stringify(r.changes))}</div>`:''}
+      ${r.changes?editChangesHtml(r.changes):''}
       ${r.payload?`<div>${esc(JSON.stringify(r.payload))}</div>`:''}
       ${r.reason?`<div>السبب: ${esc(r.reason)}</div>`:''}
       ${r.review_note?`<div>قرار المراجع: ${esc(r.review_note)}</div>`:''}</td>
@@ -30772,8 +30764,47 @@ async function renderRequestsHub(){
         ? '<span class="badge badge-muted">بانتظار صاحب الصلاحية</span>'
         : `<button class="btn btn-success btn-sm" onclick="c120DecideRequest(${jsa(tab)},${jsq(r.id)},true)">اعتماد</button>
         <button class="btn btn-danger-outline btn-sm" onclick="c120DecideRequest(${jsa(tab)},${jsq(r.id)},false)">رفض</button>`}</td></tr>`).join('')}
-      </tbody></table></div>`}</div>`;
+      </tbody></table></div>`}</div>
+      ${tab==='edits'&&profile.role==='admin'?(queueMicrotask(loadMediaRequestsBox),'<div class="card" id="mediaReqBox"><h3>📷 صور من المشتغلين بانتظار المراجعة</h3><div class="subtle"><span class="spinner"></span> جارِ التحميل...</div></div>'):''}`;
  }catch(e){showError('content',e.message);}
+}
+const MEDIA_TYPE_AR={profile_photo:'الصورة الشخصية',national_id_front:'البطاقة — الوجه',national_id_back:'البطاقة — الظهر'};
+async function loadMediaRequestsBox(){
+  const box=document.getElementById('mediaReqBox'); if(!box) return;
+  let rows=[];
+  try{ rows=await callRPC('list_media_requests_v1',{})||[]; }
+  catch(err){ box.innerHTML=`<h3>📷 صور من المشتغلين بانتظار المراجعة</h3><div class="subtle">${/list_media_requests_v1|schema cache|PGRST202/.test(String(err?.message))?'لازم يتشغّل ملف portal_v1.sql على القاعدة الأول.':esc(err?.message||err)}</div>`; return; }
+  if(!document.body.contains(box)) return;
+  box.innerHTML=`<h3>📷 صور من المشتغلين بانتظار المراجعة ${v11CountChip(rows.length)}</h3>
+    ${!rows.length?'<div class="empty-state">لا توجد صور بانتظار المراجعة</div>':`<div class="table-wrap"><table>
+    <thead><tr><th>المشتغل</th><th>الصورة</th><th>التاريخ</th><th>القرار</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td><b>${esc(r.full_name)}</b><div class="subtle nums">${esc(r.national_id||'')} · ${esc(r.governorate||'—')}</div></td>
+      <td>${esc(MEDIA_TYPE_AR[r.media_type]||r.media_type)}<div><button class="btn btn-outline btn-sm" style="margin-top:6px;" onclick="viewMediaRequest(${jsq(r.id)})">👁️ عرض الجديدة</button>
+        <button class="btn btn-outline btn-sm" style="margin-top:6px;" onclick="openWorkerMedia(${jsa(r.individual_id)},${jsa(r.media_type)})">الحالية</button></div></td>
+      <td class="subtle">${c120Date(r.created_at)}</td>
+      <td><button class="btn btn-success btn-sm" onclick="decideMediaRequest(${jsq(r.id)},true)">اعتماد</button>
+        <button class="btn btn-danger-outline btn-sm" onclick="decideMediaRequest(${jsq(r.id)},false)">رفض</button></td></tr>`).join('')}
+    </tbody></table></div>`}
+    <div class="subtle" style="margin-top:8px;">الاعتماد بيحط الصورة الجديدة مكان الحالية في ملف المشتغل. الرفض بيظهر سببه للمشتغل في البوابة.</div>`;
+}
+async function viewMediaRequest(requestId){
+  try{
+    assertWorkerMediaAppsScriptReady();
+    const {data:{session:cur}}=await sb.auth.getSession();
+    if(!cur?.access_token) throw new Error('انتهت جلسة الدخول');
+    const name='media_req_'+Date.now();
+    const w=window.open('',name); if(!w) throw new Error('المتصفح منع فتح النافذة');
+    w.document.write('<!doctype html><html lang="ar" dir="rtl"><body style="font-family:Arial;padding:30px"><p>جارِ تحميل الصورة...</p></body></html>'); w.document.close();
+    postWorkerMediaForm({action:'view_media_request',access_token:cur.access_token,request_id:requestId},name);
+  }catch(err){ showToast('تعذر عرض الصورة: '+(err?.message||err),'danger'); }
+}
+async function decideMediaRequest(requestId,approve){
+  const note=approve?'':prompt('سبب الرفض (هيظهر للمشتغل):');
+  if(!approve&&(note===null||note.trim().length<5)) return note===null?null:showToast('سبب الرفض مطلوب (5 حروف على الأقل)','danger');
+  if(approve&&!confirm('اعتماد الصورة الجديدة مكان الحالية؟')) return;
+  try{ const msg=await callRPC('decide_media_request_v1',{p_request_id:requestId,p_approve:approve,p_note:note||null}); showToast('✅ '+(msg||'تم'),'success'); }
+  catch(err){ showToast('تعذر: '+(err?.message||err),'danger'); }
+  loadMediaRequestsBox();
 }
 function c120SetRequestsTab(tab){c120.requestTab=tab;renderRequestsHub();}
 async function c120DecideRequest(tab,id,approve){
