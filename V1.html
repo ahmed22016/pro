@@ -18399,6 +18399,7 @@ async function financeQ2DRefreshPrices(batchId){
           ? financeQ2DNumber(r.percentage)
           : financeQ2DNumber(r.calc_input_value);
         r.amount=financeQ2DCalculate(r,r.calc_method,input,0);
+        r.cap_excess=0; r.capped_from=null;
       }
     }
     renderFinanceQ2DWorkerGrid();
@@ -18796,9 +18797,50 @@ function financeQ2DApplyTransport(){
   for(const r of selected){
     financeQ2DReadRow(r.individual_id);
     r.transport=value;
+    r.cap_excess=0; r.capped_from=null;
   }
   renderFinanceQ2DWorkerGrid();
   showToast(`✅ تم تطبيق الانتقالات على ${selected.length} فرد — احفظ الدفعة للتثبيت`,'success');
+}
+
+/* الحد الأقصى للفرد في الدفعة: لو إجمالي الفرد (المكافأة + الانتقالات) أكبر من الحد
+   يتحط مكانه الحد، والزيادة تفضل في المتبقي له. */
+function financeQ2DApplyCapToRow(r,cap){
+  const amount=finRound(r.amount||0);
+  const transport=finRound(r.transport||0);
+  const total=amount+transport;
+  if(total<=cap+0.009) return false;
+  r.capped_from=total;
+  r.cap_excess=finRound(total-cap);
+  r.cap_value=cap;
+  if(transport>=cap){ r.transport=cap; r.amount=0; }
+  else{ r.amount=finRound(cap-transport); }
+  return true;
+}
+
+function financeQ2DCapNote(r){
+  if(!(Number(r?.cap_excess||0)>0)) return '';
+  return `<div style="font-size:11px;color:#b45309;margin-top:2px;">⚠ اتطبق الحد (${v11Money(r.cap_value)}) — كان ${v11Money(r.capped_from)} ويتبقى له ${v11Money(r.cap_excess)}</div>`;
+}
+
+function financeQ2DApplyCapBulk(){
+  const cap=finRound(document.getElementById('q2d_bulk_cap')?.value||0);
+  if(!(cap>0)) return showToast('اكتب قيمة الحد الأقصى للفرد','danger');
+  const selected=(financeQ2D.candidates||[])
+    .filter(r=>financeQ2D.selected.has(String(r.individual_id)));
+  if(!selected.length) return showToast('حدد فردًا واحدًا على الأقل','danger');
+  let capped=0;
+  for(const r of selected){
+    financeQ2DReadRow(r.individual_id);
+    if(financeQ2DApplyCapToRow(r,cap)) capped++;
+  }
+  renderFinanceQ2DWorkerGrid();
+  showToast(
+    capped
+      ?`✅ اتطبق الحد على ${capped} فرد من ${selected.length} — احفظ الدفعة للتثبيت`
+      :`لا يوجد فرد من المحددين تجاوز ${v11Money(cap)}`,
+    capped?'success':'info'
+  );
 }
 
 function financeQ2DApplySelected(){
@@ -18846,6 +18888,7 @@ function financeQ2DApplySelected(){
     r.calc_input_value=primary;
     r.percentage=method.startsWith('percentage_')?primary:0;
     r.amount=financeQ2DCalculate(r,method,primary,secondary);
+    r.cap_excess=0; r.capped_from=null;
     applied++;
   }
 
@@ -18871,6 +18914,9 @@ function financeQ2DUpdateSingleAmount(individualId){
 
   r.calc_method=method;
   r.calc_input_value=value;
+  r.cap_excess=0; r.capped_from=null;
+  const capNoteEl=document.getElementById(`q2d_cap_${individualId}`);
+  if(capNoteEl) capNoteEl.innerHTML='';
 
   if(method.startsWith('percentage_')){
     r.percentage=value;
@@ -19080,6 +19126,7 @@ function renderFinanceQ2DWorkerGrid(){
                   <strong id="q2d_total_${r.individual_id}">
                     ${v11Money(finRound(r.amount)+finRound(r.transport||0))}
                   </strong>
+                  <div id="q2d_cap_${r.individual_id}">${financeQ2DCapNote(r)}</div>
                 </td>
 
                 <td class="nums">
@@ -19281,6 +19328,15 @@ function financeQ2DRenderBuilder(batch){
           </div>
           <button class="btn btn-outline" onclick="financeQ2DApplyTransport()">تطبيق الانتقالات</button>
           <span class="subtle">تُضاف فوق مبلغ الدفعة، ويمكن تعديلها لكل فرد في عمود «انتقالات». اكتب 0 لمسحها.</span>
+        </div>
+
+        <div style="display:flex;gap:8px;align-items:end;margin-top:10px;flex-wrap:wrap;">
+          <div class="field" style="margin:0;max-width:200px;">
+            <label>🔒 الحد الأقصى للفرد (ج.م)</label>
+            <input id="q2d_bulk_cap" type="number" class="input" min="0" step="1" placeholder="مثال: 10000">
+          </div>
+          <button class="btn btn-outline" onclick="financeQ2DApplyCapBulk()">تطبيق الحد</button>
+          <span class="subtle">للمحددين: لو إجمالي الفرد (المكافأة + الانتقالات) أكبر من الحد يتحط مكانه الحد، والزيادة تفضل في المتبقي له. طبّقه بعد آخر حساب للمبالغ.</span>
         </div>
       </div>
 
@@ -19503,7 +19559,7 @@ async function financeQ2DSaveBatch(batchId){
       const rowValue=financeQ2DNumber(valueEl?.value);
       r.calc_input_value=rowValue;
 
-      if(rowValue>0 || r.calc_method==='production'){
+      if(!(Number(r.cap_excess||0)>0) && (rowValue>0 || r.calc_method==='production')){
         r.amount=financeQ2DCalculate(
           r,
           r.calc_method,
@@ -19571,7 +19627,12 @@ async function financeQ2DSaveBatch(batchId){
         notes:r.notes||null,
         metadata:{
           calc_input_value:financeQ2DNumber(r.calc_input_value||0),
-          transport_amount:finRound(r.transport||0)
+          transport_amount:finRound(r.transport||0),
+          ...(Number(r.cap_excess||0)>0?{
+            max_per_person:finRound(r.cap_value),
+            capped_from:finRound(r.capped_from),
+            cap_excess:finRound(r.cap_excess)
+          }:{})
         },
 
         updated_by:profile.id,
