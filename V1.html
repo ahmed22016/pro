@@ -14328,6 +14328,7 @@ async function renderProjectSetupV11(proj){
         </div>
       </div>
       ${projectBadgeSettingsCard(proj)}
+      <div id="surveyProfileCardV1"></div>
       <div class="card">
         <div class="v11-section-title">
           <div>
@@ -14340,7 +14341,285 @@ async function renderProjectSetupV11(proj){
           ${versions.map(v=>`<tr><td class="nums">V${v.version_no}</td><td>${versionTypeArRC1E(v.version_type)}</td><td class="nums">${fmtDate(v.effective_from)}</td><td>${esc(v.reason)}</td><td>${esc(v.status)}</td></tr>`).join('')}
         </tbody></table></div>`:`<div class="empty-state">لا توجد تعديلات قواعد مسجلة.</div>`}
       </div>`;
+    surveyV1.draft=null;
+    renderSurveyProfileCardV1(proj);
   }catch(err){showError('projectBody',err.message);}
+}
+
+/* ============================================================
+ * محددات البحث وأنواع الاستمارات (المرحلة 1)
+ * project_survey_profile_v1 + project_form_rates_v1 + work_units.area_type
+ * ============================================================ */
+const SURVEY_FORM_TYPES_V1=[
+  ['building','🏢','مبنى','أول الشجرة'],
+  ['unit','🚪','وحدة','تحت المبنى'],
+  ['household','👨‍👩‍👧','أسرة','تحت الوحدة'],
+  ['establishment','🏪','منشأة','تحت الوحدة'],
+  ['individual','🧍','فرد','تحت الأسرة']
+];
+const SURVEY_ASSIGN_LEVELS_V1=['building','unit','household','establishment'];
+const surveyV1={profile:null,projectId:null,draft:null,rateRole:'researcher',rates:[]};
+
+function surveyTypeLabelV1(k){
+  const t=SURVEY_FORM_TYPES_V1.find(x=>x[0]===k);
+  return t?`${t[1]} ${t[2]}`:k;
+}
+
+async function loadSurveyProfileV1(projectId){
+  const {data,error}=await sb.from('project_survey_profile_v1')
+    .select('*').eq('project_id',projectId).maybeSingle();
+  if(error) throw error;
+  surveyV1.profile=data||null;
+  surveyV1.projectId=projectId;
+  return surveyV1.profile;
+}
+
+function surveyTreeTextV1(types){
+  const on=k=>types.includes(k);
+  const pad=n=>'   '.repeat(n)+(n?'└ ':'');
+  let t='',d=0;
+  if(on('building')){t+=surveyTypeLabelV1('building')+'\n';d=1;}
+  let du=d;
+  if(on('unit')){t+=pad(d)+surveyTypeLabelV1('unit')+'\n';du=d+1;}
+  if(on('household')){
+    t+=pad(du)+surveyTypeLabelV1('household')+'\n';
+    if(on('individual')) t+=pad(du+1)+surveyTypeLabelV1('individual')+'\n';
+  }else if(on('individual')){
+    t+=pad(du)+surveyTypeLabelV1('individual')+'\n';
+  }
+  if(on('establishment')) t+=pad(du)+surveyTypeLabelV1('establishment')+'\n';
+  return t||'اختار نوع استمارة واحد على الأقل';
+}
+
+async function renderSurveyProfileCardV1(proj){
+  const box=document.getElementById('surveyProfileCardV1');
+  if(!box) return;
+  box.innerHTML='<div class="card"><span class="spinner"></span> جارِ تحميل محددات البحث...</div>';
+  let p;
+  try{ p=await loadSurveyProfileV1(proj.id); }
+  catch(err){
+    box.innerHTML=`<div class="card"><h3 style="margin:0;">🧩 محددات البحث</h3>
+      <div class="subtle">تعذر تحميل محددات البحث: ${esc(err.message||err)}</div></div>`;
+    return;
+  }
+  const canEdit=!!state.currentProjectCanManage && !p?.locked_at;
+  const d=surveyV1.draft && surveyV1.draft.projectId===proj.id ? surveyV1.draft : {
+    projectId:proj.id,
+    types:p?.form_types?.length?[...p.form_types]:['household'],
+    level:p?.assignment_level||'household',
+    area:p?.area_mode||'none',
+    urban:p?.urban_factor??1,
+    rural:p?.rural_factor??1
+  };
+  surveyV1.draft=d;
+  const levelOpts=SURVEY_ASSIGN_LEVELS_V1.filter(k=>d.types.includes(k));
+  if(!levelOpts.includes(d.level)) d.level=levelOpts[0]||'';
+  const dis=canEdit?'':'disabled';
+  const areaLabel={none:'غير مستخدم',factor:'معامل',price:'سعر صريح'};
+
+  box.innerHTML=`
+    <div class="card">
+      <div class="v11-section-title">
+        <div>
+          <h3 style="margin:0;">🧩 محددات البحث (أنواع الاستمارات)</h3>
+          <div class="subtle" style="margin-top:4px;">
+            بتتحدد قبل الإسناد. لو مش متحددة، البحث بيشتغل بالنظام العادي (استمارة واحدة لكل وحدة إسناد).
+            ${p?.locked_at?'<br><span class="badge badge-amber">مقفولة — فيه ملفات تنفيذ مرفوعة</span>':''}
+          </div>
+        </div>
+        ${p?`<span class="badge badge-teal">محددة</span>`:`<span class="badge badge-muted">غير محددة</span>`}
+      </div>
+
+      <div style="font-weight:700;margin:10px 0 6px;">أنواع الاستمارات في البحث</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;">
+        ${SURVEY_FORM_TYPES_V1.map(([k,ic,lab,hint])=>`
+          <label style="border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;gap:8px;align-items:flex-start;cursor:${canEdit?'pointer':'default'};${d.types.includes(k)?'background:var(--teal-light);border-color:var(--teal);':''}">
+            <input type="checkbox" ${d.types.includes(k)?'checked':''} ${dis}
+                   onchange="surveyToggleTypeV1(${jsa(k)},this.checked)">
+            <span><strong>${ic} ${lab}</strong><br><span class="subtle" style="font-size:11px;">${hint}</span></span>
+          </label>`).join('')}
+      </div>
+
+      <div style="font-weight:700;margin:12px 0 6px;">شكل الشجرة</div>
+      <pre style="background:#f7f9f9;border:1px dashed var(--border);border-radius:10px;padding:10px 14px;margin:0;font-family:inherit;white-space:pre;overflow:auto;">${esc(surveyTreeTextV1(d.types))}</pre>
+      <div class="notice-box" style="margin-top:8px;font-size:12px;">
+        قاعدة الاستبعاد: أي مستوى مستبعد مالوش حاجة تحته (المبنى المستبعد مالوش وحدات، والوحدة المستبعدة مالهاش أسر ولا منشآت، والأسرة المستبعدة مالهاش أفراد).
+      </div>
+
+      <div class="form-row" style="margin-top:10px;">
+        <div class="field">
+          <label>وحدة الإسناد (الباحث بيتسند له إيه؟)</label>
+          <select class="input" ${dis} onchange="surveyV1.draft.level=this.value">
+            ${levelOpts.map(k=>`<option value="${k}" ${d.level===k?'selected':''}>${esc(surveyTypeLabelV1(k))}</option>`).join('')||'<option value="">— اختار الأنواع الأول —</option>'}
+          </select>
+        </div>
+        <div class="field">
+          <label>تصنيف حضر وريف</label>
+          <select class="input" ${dis} onchange="surveyV1.draft.area=this.value;renderSurveyProfileCardV1(state.activeProjectCache)">
+            ${['none','factor','price'].map(k=>`<option value="${k}" ${d.area===k?'selected':''}>${areaLabel[k]}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      ${d.area==='factor'?`
+        <div class="form-row">
+          <div class="field"><label>معامل الحضر</label>
+            <input type="number" class="input nums" min="0" step="0.01" value="${esc(d.urban)}" ${dis}
+                   onchange="surveyV1.draft.urban=this.value"></div>
+          <div class="field"><label>معامل الريف</label>
+            <input type="number" class="input nums" min="0" step="0.01" value="${esc(d.rural)}" ${dis}
+                   onchange="surveyV1.draft.rural=this.value"></div>
+        </div>`:''}
+      ${d.area==='price'?`<div class="subtle" style="font-size:12px;">أسعار الحضر والريف بتتحدد لكل نوع استمارة من تبويب المالية ← أسعار الاستمارة.</div>`:''}
+      ${d.area!=='none'?`<div class="subtle" style="font-size:12px;margin-top:4px;">
+        حضر وريف بيتطبق على المكافأة بس، ومبيأثرش على الانتقالات. التصنيف بييجي من عمود «حضر / ريف» في ملف الإسناد.</div>`:''}
+
+      ${canEdit?`<div class="flex-end" style="margin-top:12px;">
+        <button class="btn btn-primary" onclick="saveSurveyProfileV1(${jsa(proj.id)})">💾 حفظ المحددات</button>
+      </div>`:''}
+    </div>`;
+}
+
+function surveyToggleTypeV1(k,on){
+  const d=surveyV1.draft; if(!d) return;
+  d.types=on?[...new Set([...d.types,k])]:d.types.filter(x=>x!==k);
+  d.types=SURVEY_FORM_TYPES_V1.map(x=>x[0]).filter(x=>d.types.includes(x));
+  renderSurveyProfileCardV1(state.activeProjectCache);
+}
+
+async function saveSurveyProfileV1(projectId){
+  const d=surveyV1.draft;
+  if(!d||!d.types.length) return showToast('اختار نوع استمارة واحد على الأقل','danger');
+  if(!d.level) return showToast('اختار وحدة الإسناد','danger');
+  const urban=d.area==='factor'?parseFloat(d.urban):1;
+  const rural=d.area==='factor'?parseFloat(d.rural):1;
+  if(d.area==='factor' && (!(urban>=0)||!(rural>=0))) return showToast('معاملات الحضر والريف لازم تكون أرقام موجبة','danger');
+  try{
+    await callRPC('save_project_survey_profile_v1',{
+      p_project_id:projectId,p_form_types:d.types,p_assignment_level:d.level,
+      p_area_mode:d.area,p_urban_factor:urban,p_rural_factor:rural
+    });
+    surveyV1.draft=null;
+    showToast('✅ تم حفظ محددات البحث','success');
+    renderSurveyProfileCardV1(state.activeProjectCache);
+  }catch(err){ showToast(err.message,'danger'); }
+}
+
+/* ---------- أسعار أنواع الاستمارات (داخل تبويب أسعار الاستمارة) ---------- */
+function formRateFindV1(type,status,area,role){
+  return (surveyV1.rates||[]).find(r=>r.form_type===type&&r.status_key===status&&r.area===area&&r.role===role)||null;
+}
+
+async function renderFormRatesCardV1(proj,levels,canEdit){
+  const box=document.getElementById('formRatesCardV1');
+  if(!box) return;
+  let p;
+  try{
+    p=await loadSurveyProfileV1(proj.id);
+    if(!p||!(p.form_types||[]).length){ box.innerHTML=''; return; }
+    const {data,error}=await sb.from('project_form_rates_v1').select('*').eq('project_id',proj.id);
+    if(error) throw error;
+    surveyV1.rates=data||[];
+  }catch(err){
+    box.innerHTML=`<div class="card subtle">تعذر تحميل أسعار أنواع الاستمارات: ${esc(err.message||err)}</div>`;
+    return;
+  }
+  if(!levels.includes(surveyV1.rateRole)) surveyV1.rateRole=levels.includes('researcher')?'researcher':levels[0];
+  const role=surveyV1.rateRole;
+  const areas=p.area_mode==='price'?[['urban','حضر'],['rural','ريف']]:[['all','']];
+  const dis=canEdit?'':'disabled';
+  const modeOf=(t,s)=>{
+    const any=areas.map(([a])=>formRateFindV1(t,s,a,role)).find(Boolean);
+    return any?.mode||'percent';
+  };
+  const cell=(t,s,a)=>{
+    const r=formRateFindV1(t,s,a,role);
+    return `<input id="frv1_${t}_${s}_${a}" type="number" class="input nums" style="max-width:90px;" min="0" step="0.01"
+      value="${r?esc(r.value):''}" placeholder="—" ${dis}>`;
+  };
+  const modeSel=(t,s)=>`<select id="frm1_${t}_${s}" class="input" style="max-width:80px;padding:4px;" ${dis}>
+      <option value="percent" ${modeOf(t,s)==='percent'?'selected':''}>%</option>
+      <option value="amount" ${modeOf(t,s)==='amount'?'selected':''}>ج.م</option></select>`;
+
+  box.innerHTML=`
+    <div class="card">
+      <div class="v11-section-title">
+        <div>
+          <h3 style="margin:0;">🧩 أسعار أنواع الاستمارات</h3>
+          <div class="subtle" style="margin-top:4px;">
+            البحث ده فيه أكتر من نوع استمارة (من محددات البحث)، فالسعر بيتحدد لكل نوع ولكل مستوى.
+            الجزئي والمستبعد: <strong>%</strong> من سعر التامة لنفس النوع، أو <strong>ج.م</strong> مبلغ صريح.
+            اترك الخانة فاضية لو النوع ده مالوش سعر.
+          </div>
+        </div>
+        <div class="field" style="margin:0;min-width:140px;">
+          <label>المستوى</label>
+          <select class="input" onchange="surveyV1.rateRole=this.value;renderFormRatesCardV1(state.activeProjectCache,financeQ1.rateLevels||FIN_RATE_LEVELS,${canEdit?'true':'false'})">
+            ${levels.map(l=>`<option value="${esc(l)}" ${l===role?'selected':''}>${esc(slotRoleAr(l))}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="table-wrap" style="margin-top:10px;"><table>
+        <thead>
+          ${areas.length>1?`<tr><th rowspan="2">نوع الاستمارة</th><th rowspan="2">طريقة الجزئي</th><th rowspan="2">طريقة المستبعد</th>
+            ${areas.map(([,l])=>`<th colspan="3">${l}</th>`).join('')}</tr>
+            <tr>${areas.map(()=>'<th>تامة (ج.م)</th><th>جزئية</th><th>مستبعدة</th>').join('')}</tr>`
+          :`<tr><th>نوع الاستمارة</th><th>طريقة الجزئي</th><th>طريقة المستبعد</th><th>تامة (ج.م)</th><th>جزئية</th><th>مستبعدة</th></tr>`}
+        </thead>
+        <tbody>
+          ${p.form_types.map(t=>`<tr>
+            <td><strong>${esc(surveyTypeLabelV1(t))}</strong></td>
+            <td>${modeSel(t,'partial')}</td>
+            <td>${modeSel(t,'excluded')}</td>
+            ${areas.map(([a])=>`<td>${cell(t,'full',a)}</td><td>${cell(t,'partial',a)}</td><td>${cell(t,'excluded',a)}</td>`).join('')}
+          </tr>`).join('')}
+        </tbody>
+      </table></div>
+      ${p.area_mode==='factor'?`<div class="subtle" style="margin-top:8px;font-size:12px;">
+        معامل الحضر <strong class="nums">${fmtNum(p.urban_factor)}</strong> · معامل الريف <strong class="nums">${fmtNum(p.rural_factor)}</strong>
+        (بيتضربوا في السعر). مثال: سعر الأسرة التامة 30 في الريف = 30 × ${fmtNum(p.rural_factor)}.</div>`:''}
+      ${canEdit?`<div class="flex-end" style="margin-top:10px;">
+        <button class="btn btn-primary" onclick="saveFormRatesV1(${jsa(proj.id)})">💾 حفظ أسعار ${esc(slotRoleAr(role))}</button>
+      </div>`:''}
+    </div>`;
+}
+
+async function saveFormRatesV1(projectId){
+  const p=surveyV1.profile; if(!p) return;
+  const role=surveyV1.rateRole;
+  const areas=p.area_mode==='price'?['urban','rural']:['all'];
+  const upserts=[],deletes=[];
+  for(const t of p.form_types){
+    for(const s of ['full','partial','excluded']){
+      const mode=s==='full'?'amount':(document.getElementById(`frm1_${t}_${s}`)?.value||'percent');
+      for(const a of areas){
+        const el=document.getElementById(`frv1_${t}_${s}_${a}`);
+        if(!el) continue;
+        const raw=String(el.value||'').trim();
+        const old=formRateFindV1(t,s,a,role);
+        if(raw===''){ if(old) deletes.push(old.id); continue; }
+        const v=parseFloat(raw);
+        if(Number.isNaN(v)||v<0) return showToast(`قيمة غير صحيحة: ${surveyTypeLabelV1(t)}`,'danger');
+        if(mode==='percent' && v>100) return showToast(`النسبة لازم تكون من 0 لـ 100: ${surveyTypeLabelV1(t)}`,'danger');
+        if(old && Number(old.value)===v && old.mode===mode) continue;
+        upserts.push({project_id:projectId,form_type:t,status_key:s,area:a,role,mode,value:v,
+          updated_by:profile.id,updated_at:new Date().toISOString()});
+      }
+    }
+  }
+  if(!upserts.length && !deletes.length) return showToast('لا توجد تغييرات للحفظ','danger');
+  try{
+    if(upserts.length){
+      const {error}=await sb.from('project_form_rates_v1')
+        .upsert(upserts,{onConflict:'project_id,form_type,status_key,area,role'});
+      if(error) throw error;
+    }
+    if(deletes.length){
+      const {error}=await sb.from('project_form_rates_v1').delete().in('id',deletes);
+      if(error) throw error;
+    }
+    showToast(`✅ تم حفظ أسعار ${slotRoleAr(role)}`,'success');
+    renderFormRatesCardV1(state.activeProjectCache,financeQ1.rateLevels||FIN_RATE_LEVELS,true);
+  }catch(err){ showToast(err.message,'danger'); }
 }
 
 async function openAddProjectVersionV11(projectId){
@@ -21071,6 +21350,7 @@ async function renderFinanceRatesTab(proj){
           </tbody>
         </table></div>
       </div>
+      <div id="formRatesCardV1"></div>
       ${history.length?`
         <details class="card"><summary style="cursor:pointer;"><strong>🕘 الأسعار السابقة (${history.length})</strong></summary>
           <div class="table-wrap" style="margin-top:10px;"><table>
@@ -21083,6 +21363,7 @@ async function renderFinanceRatesTab(proj){
         </details>`:''}
     `;
     financeQ1.ratesCache=all;
+    renderFormRatesCardV1(proj,levels,canEdit);
   }catch(err){
     box.innerHTML=`<div class="empty-state" style="color:var(--danger);">تعذر تحميل الأسعار: ${esc(err.message||err)}</div>`;
   }
@@ -27897,7 +28178,10 @@ function mapFrameExcelRowV11(row){
     detailed_address: frameExcelPickV11(row,[
       'العنوان بالتفصيل','detailed_address'
     ]),
-    notes: frameExcelPickV11(row,['ملاحظات','notes'])
+    notes: frameExcelPickV11(row,['ملاحظات','notes']),
+    area_type: frameExcelPickV11(row,[
+      'حضر / ريف','حضر/ريف','حضر او ريف','حضر أو ريف','الحضر والريف','area_type'
+    ])
   };
 }
 
@@ -28675,6 +28959,7 @@ async function downloadFrameTemplateV11(){
     'مسلسل الأسرة/المنشأة بالإطار',
     'اسم الأسرة/المنشأة',
     'العنوان بالتفصيل',
+    'حضر / ريف',
     'ملاحظات'
   ];
 
@@ -28691,6 +28976,7 @@ async function downloadFrameTemplateV11(){
     {'البند':'مثال 24 خانة','القاعدة':'0133050010013000A0010101'},
     {'البند':'A/B/C/D','القاعدة':'A فوق الأرض، B تحت الأرض، C مسلوح، D مبنى عمل كامل من وحدة واحدة'},
     {'البند':'صيغة Excel','القاعدة':'اجعل أعمدة الأكواد Text، خصوصًا 16 و24 خانة'},
+    {'البند':'حضر / ريف','القاعدة':'اختياري: اكتب «حضر» أو «ريف». لو فاضي مالوش تأثير على الحساب'},
     {'البند':'عدد سجلات الدليل الإداري المرفق','القاعدة':String(districtsCacheRowCount)}
   ];
   const wi=XLSX.utils.json_to_sheet(instructions);
@@ -28935,6 +29221,15 @@ async function commitFrameImportV11(batchId,projectId,confirmed=false){
     const key=frameV11.c116CheckpointKey;
     const saved=key?frameImportC116Read(key):null;
     if(saved?.batchId===batchId)frameImportC116Save(key,{...saved,state:'committed'});
+    let areaNote='';
+    try{
+      const ar=await callRPC('apply_frame_area_types_v1',{p_batch_id:batchId});
+      const u=Number(ar?.urban||0),r=Number(ar?.rural||0),bad=Number(ar?.unrecognized||0);
+      if(u||r||bad) areaNote=`<div class="notice-box" style="margin-top:9px">
+        🏙️ حضر / ريف: <strong>${fmtNum(u)}</strong> حضر · <strong>${fmtNum(r)}</strong> ريف
+        ${bad?` · <span style="color:var(--danger)"><strong>${fmtNum(bad)}</strong> قيمة مش مفهومة (اكتب «حضر» أو «ريف»)</span>`:''}
+      </div>`;
+    }catch(e){ console.warn('[area types]',e.message); }
     statusBox.innerHTML=`
       <div class="notice-box success">
         ✅ انتهى تطبيق الصفوف الصحيحة فقط.<br>
@@ -28943,6 +29238,7 @@ async function commitFrameImportV11(batchId,projectId,confirmed=false){
         <strong>${fmtNum(result.unchanged||0)}</strong> مطابقة بلا تغيير ·
         <strong>${fmtNum(result.excluded||0)}</strong> مستبعدة بسبب أخطاء.
       </div>
+      ${areaNote}
       ${Number(result.excluded||0)>0?`<div class="notice-box warn" style="margin-top:9px">
         احتُفظ بالصفوف المستبعدة في سجل الاستيراد؛ صحح الأخطاء وأعد رفعها بملف جديد.
       </div>`:''}
