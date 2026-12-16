@@ -2234,6 +2234,12 @@ body{background:var(--bg);line-height:1.6;}
   .platform-copyright {display:none !important;}
 }
 </style>
+<style>
+  /* C12.16 finance per-worker table: keep the name visible and the balances first */
+  #finOvWorkersTable .fin-sticky{position:sticky;right:0;z-index:2;background:var(--surface,#fff);box-shadow:-1px 0 0 var(--border);}
+  #finOvWorkersTable thead .fin-sticky{z-index:3;}
+  #finOvWorkersTable .fin-bal{background:rgba(37,99,235,.06);font-weight:700;white-space:nowrap;}
+</style>
 </head>
 <body>
 
@@ -20547,8 +20553,8 @@ function finSummaryTableHtml(sm,proj){
       <tr><td class="subtle">المتبقي للصرف</td><td class="nums">${m(sm.kpi.remaining)}</td></tr>
       <tr><td class="subtle">استحقاق الإنتاج${sm.live?.priced?' ⚡':''}</td><td class="nums">${m(sm.production)}</td></tr>
       <tr><td class="subtle">إثابات / جزاءات / أخرى</td><td class="nums ${sm.other<0?'money-negative':''}">${m(sm.other)}</td></tr>
-      <tr><td class="subtle">الرصيد الفعلي (الميدان)</td><td class="nums">${m(sm.actual)}</td></tr>
-      <tr><td class="subtle">الرصيد المتوقع (الميدان)</td><td class="nums ${sm.expected<0?'money-negative':'money-positive'}"><strong>${m(sm.expected)}</strong></td></tr>
+      <tr><td class="subtle">المستحق غير المصروف (الميدان)</td><td class="nums">${m(sm.actual)}</td></tr>
+      <tr><td class="subtle">المتبقي بعد الكشوف الصادرة (الميدان)</td><td class="nums ${sm.expected<0?'money-negative':'money-positive'}"><strong>${m(sm.expected)}</strong></td></tr>
       ${sm.negative?`<tr><td class="subtle">🔴 مقدمات تتجاوز الاستحقاق</td><td class="nums">${sm.negative} مشتغل</td></tr>`:''}
     </table>
     ${c1202CanFinance()&&proj?`<div style="margin-top:8px;"><button class="link-btn" onclick="openProjectTab('finance')">فتح المالية والتسوية ←</button></div>`:''}
@@ -21034,9 +21040,9 @@ function finOvRender(){
         <h3 style="margin:0;">④ الموقف المالي لكل مشتغل</h3>
         <div class="subtle" style="margin-top:4px;">
           ${finOvLiveNote()}
-          الإداريون لا يُحتسبون بالإنتاج ولا تُعمل لهم مقاصة: رصيدهم الفعلي = ما صدر لهم ولم يُصرف، والمتوقع = صفر.<br>
-          الرصيد الفعلي = (الإنتاج + الإثابات/الجزاءات/الأخرى + الانتقالات + التدريب) − المقدمة المصروفة − المدفوعات المنصرفة.
-          الرصيد المتوقع = الرصيد الفعلي − كل ما صدر ولم يُصرف بعد (مقدمات أو غيرها).
+          الإداريون لا يُحتسبون بالإنتاج ولا تُعمل لهم مقاصة: المستحق غير المصروف لهم = ما صدر لهم ولم يُصرف، والمتبقي بعد الكشوف الصادرة = صفر.<br>
+          المستحق غير المصروف = (الإنتاج + الإثابات/الجزاءات/الأخرى + الانتقالات + التدريب) − المقدمة المصروفة − المدفوعات المنصرفة. يشمل كل مستحق معتمد لم يُصرف بعد، ومنه مكافآت التدريب المرحّلة قبل صرف كشوفها.<br>
+          المتبقي بعد الكشوف الصادرة = المستحق غير المصروف − كل ما صدر في كشوف ولم يُصرف بعد (مقدمات أو غيرها).
           المقدمة تُحسب مرة واحدة فقط.
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
@@ -21099,14 +21105,16 @@ function finOvRenderWorkers(){
   host.innerHTML=`
     <div class="table-wrap"><table>
       <thead><tr>
-        <th>الاسم</th><th>المحافظة</th><th>الوظيفة بالبحث</th><th>التعاقد</th>
+        <th class="fin-sticky">الاسم</th><th class="fin-bal" title="كل مستحق معتمد لم يُصرف بعد، ومنه التدريب المرحّل قبل صرف كشوفه">المستحق غير المصروف</th><th class="fin-bal" title="المستحق غير المصروف بعد خصم ما صدر في كشوف ولم يُصرف">المتبقي بعد الكشوف الصادرة</th><th>المحافظة</th><th>الوظيفة بالبحث</th><th>التعاقد</th>
         <th>استحقاق الإنتاج</th><th>المسجّل في الدفعات</th><th title="إثابات − جزاءات جودة + تسويات مسجلة">إثابات/جزاءات/أخرى</th><th>انتقالات</th><th>التدريب</th><th>المقدمة الصادرة</th><th>المقدمة المصروفة</th>
-        <th>مدفوعات منصرفة</th><th>الرصيد الفعلي</th><th>الرصيد المتوقع</th>
+        <th>مدفوعات منصرفة</th>
       </tr></thead>
       <tbody>
         ${shown.map(w=>`
           <tr>
-            <td><strong>${esc(w.full_name)}</strong></td>
+            <td class="fin-sticky"><strong>${esc(w.full_name)}</strong></td>
+            <td class="nums fin-bal ${neg(w.actual)}" ${w.is_admin?'title="إداري: ما صدر له في الكشوف ولم يُصرف بعد"':''}>${finOvMoney(w.actual)}</td>
+            <td class="nums fin-bal ${neg(w.expected)}" ${w.is_admin?'title="إداري: لا يوجد مبلغ محدد مسبقًا"':''}>${w.expected<-0.009?'🔴 ':''}${finOvMoney(w.expected)}</td>
             <td>${esc(w.governorate_name||'—')}</td>
             <td>${esc(finRoleAr(w.role))}
               ${w.structure_code?`<div class="subtle nums">كود البحث: ${esc(w.structure_code)}</div>`:''}</td>
@@ -21125,12 +21133,13 @@ function finOvRenderWorkers(){
             <td class="nums">${finOvMoney(w.adv_issued)}</td>
             <td class="nums">${finOvMoney(w.adv_paid)}</td>
             <td class="nums">${finOvMoney(w.payments)}</td>
-            <td class="nums ${neg(w.actual)}" ${w.is_admin?'title="إداري: ما صدر له في الكشوف ولم يُصرف بعد"':''}>${finOvMoney(w.actual)}</td>
-            <td class="nums ${neg(w.expected)}" ${w.is_admin?'title="إداري: لا يوجد مبلغ محدد مسبقًا"':''}>${w.expected<-0.009?'🔴 ':''}${finOvMoney(w.expected)}</td>
           </tr>`).join('')||`<tr><td colspan="14">لا توجد نتائج مطابقة.</td></tr>`}
         ${rows.length?`
           <tr style="font-weight:800;background:var(--bg);">
-            <td colspan="4">الإجمالي (${fmtNum(rows.length)} مشتغل)</td>
+            <td class="fin-sticky" style="background:var(--bg);">الإجمالي (${fmtNum(rows.length)} مشتغل)</td>
+            <td class="nums fin-bal">${finOvMoney(sum('actual'))}</td>
+            <td class="nums fin-bal">${finOvMoney(sum('expected'))}</td>
+            <td colspan="3"></td>
             <td class="nums">${finOvMoney(sum('production'))}</td>
             <td class="nums">${finOvMoney(sum('production_recorded'))}</td>
             <td class="nums">${finOvMoney(sum('other'))}</td>
@@ -21139,8 +21148,6 @@ function finOvRenderWorkers(){
             <td class="nums">${finOvMoney(sum('adv_issued'))}</td>
             <td class="nums">${finOvMoney(sum('adv_paid'))}</td>
             <td class="nums">${finOvMoney(sum('payments'))}</td>
-            <td class="nums">${finOvMoney(sum('actual'))}</td>
-            <td class="nums">${finOvMoney(sum('expected'))}</td>
           </tr>`:''}
       </tbody>
     </table></div>
@@ -21204,7 +21211,7 @@ function finOvReportTables(){
       'استيفاء كامل':w.forms?.full??'','استيفاء جزئي':w.forms?.partial??'','مستبعد':w.forms?.excluded??'',
       'المسجّل في الدفعات':w.production_recorded,'إثابات/جزاءات/أخرى':w.other,'انتقالات':w.transport,'التدريب':w.training,'المقدمة الصادرة':w.adv_issued,
       'المقدمة المصروفة':w.adv_paid,'مدفوعات منصرفة':w.payments,
-      'الرصيد الفعلي':w.actual,'الرصيد المتوقع':w.expected
+      'المستحق غير المصروف':w.actual,'المتبقي بعد الكشوف الصادرة':w.expected
     }))
   };
 }
@@ -28487,13 +28494,13 @@ async function renderProjectUnitsTab(proj){
           <div class="num nums">${counter('Unassigned',stats?.unassigned_count)}</div>
           <div class="lbl">غير مسند</div>
         </div>
-        <div class="kpi-card amber">
-          <div class="num nums">${counter('InProgress',stats?.in_progress_count)}</div>
-          <div class="lbl">جاري التنفيذ</div>
+        <div class="kpi-card amber" title="من حالات استيفاء الاستمارات الفعلية">
+          <div class="num nums" id="c1216ExecInProgress">…</div>
+          <div class="lbl">جاري الاستيفاء</div>
         </div>
-        <div class="kpi-card success">
-          <div class="num nums">${counter('Completed',stats?.completed_count)}</div>
-          <div class="lbl">مكتمل</div>
+        <div class="kpi-card success" title="من حالات استيفاء الاستمارات الفعلية">
+          <div class="num nums" id="c1216ExecFull">…</div>
+          <div class="lbl">مستوفى بالكامل</div>
         </div>
       </div>
 
@@ -28580,6 +28587,7 @@ async function renderProjectUnitsTab(proj){
     resetFrameSelectionV11();
     if(c1202Restricted() && scopedFrameGov && c1202AllowGov(scopedFrameGov))
       c12027ShowFrameCounters(proj,scopedFrameGov);
+    c1216FillFrameExecution(proj,scopedFrameGov);
     populateFrameCentersV11();
     await loadFramePageV11(proj);
   }catch(err){
@@ -28658,6 +28666,25 @@ function frameGovChangedV11(){
   reloadFrameV11(true);
 }
 
+/* C12.16: the frame's "in progress" and "fully completed" cards come from the
+   actual form execution status (same source as the dashboard and execution
+   balances), not from the administrative work_units.status field. */
+function c1216FillFrameExecution(proj,govId){
+  const pid=proj.id;
+  const set=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
+  set('c1216ExecInProgress','…');set('c1216ExecFull','…');
+  callRPC('get_field_execution_researcher_report_v11',{
+    p_project_id:pid,p_cycle_id:frameCycleIdV11(proj),p_governorate_id:govId?Number(govId):null
+  }).then(rows=>{
+    if(state.activeProjectId!==pid) return;
+    set('c1216ExecInProgress',fmtNum(executionSumRC1O(rows,'in_progress_count')));
+    set('c1216ExecFull',fmtNum(executionSumRC1O(rows,'full_count')));
+  }).catch(err=>{
+    console.warn('[frame execution cards]',err?.message||err);
+    set('c1216ExecInProgress','—');set('c1216ExecFull','—');
+  });
+}
+
 async function reloadFrameV11(resetPage=false){
   const proj = state.activeProjectCache;
   if(!proj) return;
@@ -28670,7 +28697,10 @@ async function reloadFrameV11(resetPage=false){
       const el=document.getElementById(id);if(el)el.textContent='…';
     }
     const govId=Number(frameV11.filters.governorateId);
-    if(govId&&c1202AllowGov(govId)) c12027ShowFrameCounters(proj,govId);
+    if(govId&&c1202AllowGov(govId)){
+      c12027ShowFrameCounters(proj,govId);
+      c1216FillFrameExecution(proj,govId);
+    }
   }
   await loadFramePageV11(proj);
 }
