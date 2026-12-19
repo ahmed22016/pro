@@ -4724,6 +4724,11 @@ function renderNav(){
     sharedItems.forEach(it => addItem(it.id,it.label,it.icon,it.action,it.badge));
   }
 
+  if(window.gdAccessV1 && window.gdAccessV1.read){
+    addSection('الصرف العام', 'support-domain');
+    addItem('general-disbursement', 'دفعات الصرف العام', '💰', "goToGeneralBatchesV1('list')");
+  }
+
   if(role === 'admin'){
     addSection('إدارة النظام', 'support-domain');
     addItem('admin', 'الإدارة والصلاحيات', '⚙️', 'goToAdmin()');
@@ -4965,6 +4970,7 @@ function openWorker(workerId){
 
 async function route(){
   state.c12023NavEpoch=(state.c12023NavEpoch||0)+1;
+  if(typeof gdLoadAccessV1==='function' && profile?.id && window.gdAccessV1For!==profile.id){ try{ await gdLoadAccessV1(); }catch(e){} }
   renderNav();
   
   const titles = {
@@ -4991,7 +4997,8 @@ async function route(){
     'workforce-plan': 'خطط العمالة — كل المشاريع',
     'rates': 'الأسعار — كل المشاريع',
     'exceptions': 'الاستثناءات',
-    'conflicts': 'التعارضات'
+    'conflicts': 'التعارضات',
+    'general-disbursement': 'الصرف العام'
   };
   
   document.getElementById('pageTitle').textContent = titles[state.tab] || 'لوحة المتابعة';
@@ -5057,7 +5064,8 @@ async function route(){
     'workforce-plan': renderWorkforcePlan,
     'rates': renderRates,
     'exceptions': renderExceptions,
-    'conflicts': renderConflicts
+    'conflicts': renderConflicts,
+    'general-disbursement': renderGeneralDisbursementV1
   };
 
   const fn = routes[state.tab] || renderDashboard;
@@ -31673,5 +31681,662 @@ boot();
 })();
 </script>
 
+<script>
+// =====================================================================
+// GB-V1: دفعات الصرف العام (خارج المشروعات) — نفس آلية دفعات المشروع
+// دفعة ← مستحقين بالتحديد والفلاتر والتطبيق الجماعي ← مراجعة ← اعتماد ← إصدار
+// كشوف مقسمة حسب نوع التعاقد (Excel + PDF) ← صرف كل كشف لوحده.
+// الأدمن ومن يكلّفهم فقط. كل الكتابة عبر دوال gd_* في قاعدة البيانات.
+// =====================================================================
+window.gdAccessV1 = window.gdAccessV1 || null;
+window.gdAccessV1For = window.gdAccessV1For || null;
+var GB = {
+  view: 'list', batchId: null,
+  kinds: {incentive:'حافز', special_reward:'مكافأة خاصة', allowance:'بدل', extra_effort:'جهود غير عادية', other:'أخرى'},
+  types: {internal:'داخلي', external:'خارجي', outsourced:'استعانة'},
+  typeCode: {internal:'INT', external:'EXT', outsourced:'OUT'},
+  calc: {fixed:'مبلغ ثابت', percent:'نسبة من أساس', reversal:'قيد عكسي'},
+  status: {draft:['مسودة','badge-muted'], review:['قيد المراجعة','badge-amber'], approved:['معتمدة','badge-info'],
+           issued:['صادرة — بانتظار الصرف','badge-navy'], paid:['مصروفة','badge-success'], cancelled:['ملغاة','badge-danger']},
+  roleAr: {region:'مشرف إقليم', office:'مسؤول محافظة', followup:'متابعة', project_manager:'مسؤول مشروع', committee:'لجنة'},
+  // حالة شاشة المستحقين
+  b: null, rows: [], byId: new Map(), selected: new Set(),
+  f: {q:'', gov:'', type:'', show:'all'}, dirty: new Set()
+};
+
+async function gdLoadAccessV1(force){
+  if(!profile?.id){ window.gdAccessV1 = {}; return window.gdAccessV1; }
+  if(!force && window.gdAccessV1 && window.gdAccessV1For === profile.id) return window.gdAccessV1;
+  try{ window.gdAccessV1 = (await callRPC('gd_my_access', {})) || {}; }catch(e){ window.gdAccessV1 = {}; }
+  window.gdAccessV1For = profile.id;
+  return window.gdAccessV1;
+}
+function gbCan(k){ return !!(window.gdAccessV1 && window.gdAccessV1[k]); }
+function gbMoney(n){ return (typeof v11Money==='function') ? v11Money(Number(n||0)) : fmtNum(Number(n||0))+' ج.م'; }
+function gbDate(d){ if(!d) return '—'; try{ return new Date(d).toLocaleDateString('ar-EG'); }catch(e){ return String(d); } }
+function gbBadge(s){ const x = GB.status[s] || [s,'badge-muted']; return `<span class="badge ${x[1]}">${esc(x[0])}</span>`; }
+function gbR2(n){ return Math.round(Number(n||0)*100)/100; }
+function gbHasUnsaved(){ return GB.view==='batch' && GB.dirty.size>0; }
+
+function goToGeneralBatchesV1(view){
+  if(gbHasUnsaved() && !confirm('لديك تعديلات غير محفوظة على المستحقين. الخروج بدون حفظ؟')) return;
+  GB.view = view || 'list'; GB.batchId = null; GB.dirty = new Set();
+  state.tab = 'general-disbursement'; route();
+}
+function gbOpenBatch(id){
+  if(gbHasUnsaved() && String(id)!==String(GB.batchId) && !confirm('لديك تعديلات غير محفوظة. الخروج بدون حفظ؟')) return;
+  GB.view = 'batch'; GB.batchId = id; GB.dirty = new Set(); GB.selected = new Set();
+  GB.f = {q:'', gov:'', type:'', show:'all'};
+  state.tab = 'general-disbursement'; route();
+}
+
+async function renderGeneralDisbursementV1(){
+  await gdLoadAccessV1(true);
+  if(!gbCan('read')){
+    setBreadcrumb([{label:'الصرف العام'}]);
+    return showError('content','هذه الشاشة متاحة للأدمن ولمن يكلّفهم بالصرف العام فقط.');
+  }
+  showLoading('content','جارِ تحميل الصرف العام...');
+  try{
+    if(GB.view==='officers') return await gbRenderOfficers();
+    if(GB.view==='batch' && GB.batchId) return await gbRenderBatch();
+    return await gbRenderList();
+  }catch(err){ showError('content', err.message || 'تعذر تحميل الصرف العام'); }
+}
+function gbTabs(){
+  return `
+    <div class="filter-bar" style="margin-bottom:14px;">
+      <button class="filter-pill ${GB.view!=='officers'?'active':''}" onclick="goToGeneralBatchesV1('list')">💰 دفعات الصرف العام</button>
+      ${gbCan('is_admin')?`<button class="filter-pill ${GB.view==='officers'?'active':''}" onclick="goToGeneralBatchesV1('officers')">👤 تكليفات المسؤولين</button>`:''}
+      <span class="subtle" style="margin-inline-start:auto;">صلاحيتك: ${gbCan('is_admin')?'أدمن':[gbCan('prepare')?'إعداد':'',gbCan('approve')?'اعتماد وصرف':''].filter(Boolean).join(' + ')||'اطلاع'}</span>
+    </div>`;
+}
+
+// ======================= قائمة الدفعات =======================
+async function gbRenderList(){
+  setBreadcrumb([{label:'الصرف العام'}]);
+  const list = (await callRPC('gd_list_batches',{})) || [];
+  const rows = list.map(b => `
+    <tr>
+      <td class="nums">${esc(b.batch_code)}</td>
+      <td><a onclick="gbOpenBatch(${jsa(b.id)})" style="cursor:pointer;font-weight:700;">${b.is_reversal?'↩ ':''}${esc(b.title)}</a>
+        <div class="subtle">${esc(GB.kinds[b.kind]||b.kind)}${b.decision_no?` — قرار ${esc(b.decision_no)}`:''}</div></td>
+      <td>${(b.eligible_contract_types||[]).map(t=>esc(GB.types[t]||t)).join(' + ')}</td>
+      <td class="nums">${Number(b.lines_count||0)}</td>
+      <td class="nums" style="font-weight:700;">${gbMoney(b.total_amount)}</td>
+      <td class="nums">${gbMoney(b.max_approval_amount)}</td>
+      <td class="nums">${gbMoney(b.paid_amount)}</td>
+      <td>${gbBadge(b.status)}</td>
+      <td>${esc(b.prepared_by_name||'—')}<div class="subtle">${gbDate(b.prepared_at)}</div></td>
+      <td><button class="btn btn-outline btn-sm" onclick="gbOpenBatch(${jsa(b.id)})">فتح</button></td>
+    </tr>`).join('');
+  document.getElementById('content').innerHTML = `
+    <div class="flex-between" style="margin-bottom:12px;">
+      <div>
+        <h2 style="margin:0;font-size:20px;">💰 دفعات الصرف العام — خارج المشروعات</h2>
+        <div class="subtle" style="margin-top:4px;">حوافز ومكافآت للمشتغلين حسب نوع التعاقد. لا تظهر في بوابة المشتغل ولا تؤثر على مالية المشروعات.</div>
+      </div>
+      ${gbCan('prepare')?`<button class="btn btn-primary btn-sm" onclick="gbBatchForm()">+ دفعة جديدة</button>`:''}
+    </div>
+    ${gbTabs()}
+    <div class="card">
+      ${list.length?`<div class="table-wrap"><table>
+        <thead><tr><th>كود الدفعة</th><th>الدفعة</th><th>الفئات</th><th>المستحقون</th><th>الإجمالي</th><th>أعلى قيمة للتصديق</th><th>المصروف</th><th>الحالة</th><th>أعدّها</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`
+      :`<div class="empty-rich"><div class="icon">💰</div><h3>لا توجد دفعات بعد</h3>${gbCan('prepare')?'<p>ابدأ بـ «دفعة جديدة».</p>':''}</div>`}
+    </div>`;
+}
+
+// ======================= تعريف/تعديل الدفعة =======================
+function gbBatchForm(b){
+  if(!gbCan('prepare')) return showToast('ليس لديك صلاحية الإعداد','danger');
+  b = b || {};
+  const elig = b.eligible_contract_types || [];
+  showModal('gbBatchModal', `
+    <div class="modal-box modal-xl" dir="rtl">
+      <h3>${b.id?'✏️ تعديل بيانات الدفعة':'+ دفعة صرف عام جديدة'}</h3>
+      <p class="sub">بعد الحفظ يفتح لك كل المشتغلين في الفئات المختارة لتحديد المستحقين.</p>
+      <div class="form-row">
+        <div class="field"><label>اسم الدفعة *</label><input id="gb_title" value="${esc(b.title||'')}" placeholder="مثال: حافز إنجاز ديسمبر"></div>
+        <div class="field"><label>نوع الصرف *</label>
+          <select id="gb_kind">${Object.entries(GB.kinds).map(([k,v])=>`<option value="${k}" ${b.kind===k?'selected':''}>${esc(v)}</option>`).join('')}</select></div>
+        <div class="field"><label>رقم القرار</label><input id="gb_dno" value="${esc(b.decision_no||'')}"></div>
+        <div class="field"><label>تاريخ القرار</label><input id="gb_ddate" type="date" value="${esc(b.decision_date||'')}"></div>
+        <div class="field"><label>الفترة من</label><input id="gb_from" type="date" value="${esc(b.period_from||'')}"></div>
+        <div class="field"><label>الفترة إلى</label><input id="gb_to" type="date" value="${esc(b.period_to||'')}"></div>
+        <div class="field"><label>البند / مصدر التمويل</label><input id="gb_budget" value="${esc(b.budget_line||'')}"></div>
+        <div class="field"><label>أعلى قيمة للتصديق (ج.م) *</label><input id="gb_max" type="number" min="1" step="0.01" value="${esc(b.max_approval_amount||'')}">
+          <div class="subtle" style="margin-top:4px;">الاعتماد يُرفض لو إجمالي الدفعة تجاوزها.</div></div>
+        <div class="field" style="grid-column:1/-1;"><label>الفئات المستحقة * (يمكن اختيار أكثر من فئة)</label>
+          <div style="display:flex;gap:22px;flex-wrap:wrap;">
+            ${Object.entries(GB.types).map(([k,v])=>`<label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" class="gb_type" value="${k}" ${elig.includes(k)?'checked':''}> ${esc(v)}</label>`).join('')}
+          </div>
+          ${b.id?'<div class="subtle" style="margin-top:4px;">إلغاء فئة يحذف مستحقيها من الدفعة.</div>':''}</div>
+      </div>
+      <div class="flex-end" style="margin-top:20px;">
+        <button class="btn btn-outline" onclick="closeModal('gbBatchModal')">إلغاء</button>
+        <button class="btn btn-primary" id="gb_batch_submit" onclick="gbSaveBatch(${jsa(b.id||'')})">${b.id?'💾 حفظ':'حفظ وفتح المستحقين ←'}</button>
+      </div>
+    </div>`);
+}
+async function gbSaveBatch(id){
+  const v = k => (document.getElementById(k)?.value||'').trim();
+  const types = [...document.querySelectorAll('.gb_type:checked')].map(x=>x.value);
+  if(!v('gb_title')) return showToast('اكتب اسم الدفعة','danger');
+  if(!types.length) return showToast('اختر فئة واحدة على الأقل','danger');
+  if(!(Number(v('gb_max'))>0)) return showToast('أدخل أعلى قيمة للتصديق','danger');
+  if(v('gb_from') && v('gb_to') && v('gb_to')<v('gb_from')) return showToast('نهاية الفترة قبل بدايتها','danger');
+  if(id && GB.b && (GB.b.eligible_contract_types||[]).some(t=>!types.includes(t))){
+    const n = GB.rows.filter(r=>r.line_id && !types.includes(r.contract_type)).length;
+    if(n && !confirm(`إلغاء الفئة سيحذف ${n} مستحق من الدفعة. متابعة؟`)) return;
+  }
+  const btn = document.getElementById('gb_batch_submit'); if(btn) btn.disabled = true;
+  try{
+    const newId = await callRPC('gd_save_batch', {p_id: id||null, p_title: v('gb_title'), p_kind: v('gb_kind'), p_eligible: types,
+      p_max_approval: Number(v('gb_max')), p_decision_no: v('gb_dno')||null, p_decision_date: v('gb_ddate')||null,
+      p_period_from: v('gb_from')||null, p_period_to: v('gb_to')||null, p_budget_line: v('gb_budget')||null});
+    closeModal('gbBatchModal'); showToast('✅ تم حفظ الدفعة','success');
+    GB.dirty = new Set(); gbOpenBatch(newId);
+  }catch(e){ showToast(e.message,'danger'); if(btn) btn.disabled = false; }
+}
+
+// ======================= صفحة الدفعة =======================
+async function gbRenderBatch(){
+  const [b, lines] = await Promise.all([
+    callRPC('gd_batch_detail',{p_batch_id: GB.batchId}),
+    callRPC('gd_batch_lines',{p_batch_id: GB.batchId})
+  ]);
+  GB.b = b; GB.lines = lines || [];
+  const editable = b.status==='draft' && !b.is_reversal && gbCan('prepare');
+  if(editable){
+    const cands = (await callRPC('gd_candidates',{p_batch_id: GB.batchId})) || [];
+    if(!GB.dirty.size){
+      GB.rows = cands.map(c => ({
+        id: c.individual_id, name: c.full_name, nid: c.national_id||'', code: c.employee_code||'', contract_type: c.contract_type,
+        gov_id: c.governorate_id, gov: c.governorate_name||'', gov_code: c.governorate_code||'',
+        line_id: c.line_id, included: !!c.line_id,
+        calc: c.calc_method||'fixed', amount: c.calc_method==='fixed'?Number(c.amount||0):'', base: c.base_amount??'', pct: c.percent??'',
+        total: Number(c.amount||0), note: c.note||''
+      }));
+      GB.byId = new Map(GB.rows.map(r=>[String(r.id), r]));
+    }
+  }
+  setBreadcrumb([{label:'الصرف العام', action:"goToGeneralBatchesV1('list')"}, {label:b.title}]);
+  const total = editable ? gbIncludedTotal() : GB.lines.reduce((a,l)=>a+Number(l.amount||0),0);
+  const count = editable ? GB.rows.filter(r=>r.included).length : GB.lines.length;
+  const paid = (b.sheets||[]).filter(s=>s.payment_status==='paid').reduce((a,s)=>a+Number(s.total_amount||0),0);
+  const over = total > Number(b.max_approval_amount||0);
+  const mine = b.prepared_by === profile.id;
+
+  const acts = [];
+  if(b.status==='draft' && gbCan('prepare')){
+    if(!b.is_reversal) acts.push(`<button class="btn btn-outline btn-sm" onclick='gbBatchForm(GB.b)'>✏️ بيانات الدفعة</button>`);
+    acts.push(`<button class="btn btn-primary btn-sm" onclick="gbAction('submit')">📤 إرسال للمراجعة</button>`);
+    acts.push(`<button class="btn btn-danger-outline btn-sm" onclick="gbAction('cancel')">إلغاء الدفعة</button>`);
+  }
+  if(b.status==='review'){
+    if(gbCan('approve') && !mine) acts.push(`<button class="btn btn-success btn-sm" onclick="gbAction('approve')">✅ اعتماد</button>`);
+    if(gbCan('approve') && !b.is_reversal) acts.push(`<button class="btn btn-outline btn-sm" onclick="gbAction('return')">↩ إرجاع للمُعِد</button>`);
+    if(gbCan('prepare')) acts.push(`<button class="btn btn-danger-outline btn-sm" onclick="gbAction('cancel')">إلغاء الدفعة</button>`);
+  }
+  if(b.status==='approved' && gbCan('approve')){
+    acts.push(`<button class="btn btn-primary btn-sm" onclick="gbAction('issue')">🧾 إصدار الكشوف</button>`);
+    acts.push(`<button class="btn btn-danger-outline btn-sm" onclick="gbAction('cancel')">إلغاء الدفعة</button>`);
+  }
+  if(b.status==='issued' && gbCan('approve') && !(b.sheets||[]).some(s=>s.payment_status==='paid'))
+    acts.push(`<button class="btn btn-danger-outline btn-sm" onclick="gbAction('cancel')">إلغاء الدفعة</button>`);
+  acts.push(`<button class="btn btn-outline btn-sm" onclick="gbExportAll()">⬇ Excel الدفعة</button>`);
+
+  const steps = ['draft','review','approved','issued','paid'];
+  const curIdx = steps.indexOf(b.status);
+  const stepper = b.status==='cancelled' ? '' : `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
+      ${['تعريف وتحديد المستحقين','مراجعة','اعتماد','إصدار الكشوف','صرف'].map((s,i)=>`
+        <div style="flex:1;min-width:120px;padding:8px 10px;border-radius:10px;font-size:13px;text-align:center;
+          ${i<curIdx?'background:var(--success-bg);color:var(--success);':i===curIdx?'background:var(--navy);color:#fff;font-weight:700;':'background:#EEF0F1;color:var(--muted);'}">
+          ${i<curIdx?'✓ ':''}${i+1}. ${s}</div>`).join('')}
+    </div>`;
+
+  document.getElementById('content').innerHTML = `
+    <div class="flex-between" style="margin-bottom:12px;">
+      <div>
+        <h2 style="margin:0;font-size:20px;">${b.is_reversal?'↩ ':''}${esc(b.title)} ${gbBadge(b.status)}</h2>
+        <div class="subtle" style="margin-top:4px;">
+          <span class="nums">${esc(b.batch_code)}</span> — ${esc(GB.kinds[b.kind]||b.kind)}
+          ${b.decision_no?` — قرار رقم ${esc(b.decision_no)}${b.decision_date?' بتاريخ '+gbDate(b.decision_date):''}`:''}
+          ${b.period_from||b.period_to?` — الفترة ${gbDate(b.period_from)} إلى ${gbDate(b.period_to)}`:''}
+          ${b.budget_line?` — البند: ${esc(b.budget_line)}`:''}
+          — الفئات: ${(b.eligible_contract_types||[]).map(t=>esc(GB.types[t]||t)).join(' + ')}
+        </div>
+        <div class="subtle">أعدّها: ${esc(b.prepared_by_name||'—')}${b.approved_by_name?` — اعتمدها: ${esc(b.approved_by_name)}`:''}${b.issued_by_name?` — أصدرها: ${esc(b.issued_by_name)}`:''}</div>
+        ${b.status_note?`<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--amber-soft);"><strong>ملاحظة:</strong> ${esc(b.status_note)}</div>`:''}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">${acts.join('')}</div>
+    </div>
+    ${gbTabs()}
+    ${stepper}
+    <div class="kpi-grid" style="margin-bottom:14px;">
+      <div class="kpi-card"><div class="num nums" id="gb_k_count">${count}</div><div class="lbl">عدد المستحقين</div></div>
+      <div class="kpi-card teal"><div class="num nums" id="gb_k_total">${gbMoney(total)}</div><div class="lbl">إجمالي الدفعة</div></div>
+      <div class="kpi-card ${over?'danger':''}"><div class="num nums">${gbMoney(b.max_approval_amount)}</div><div class="lbl">أعلى قيمة للتصديق</div></div>
+      <div class="kpi-card ${over?'danger':'amber'}"><div class="num nums" id="gb_k_left">${gbMoney(Number(b.max_approval_amount)-total)}</div><div class="lbl">${over?'⚠ تجاوز الحد':'المتبقي حتى الحد'}</div></div>
+      ${['issued','paid'].includes(b.status)?`<div class="kpi-card success"><div class="num nums">${gbMoney(paid)}</div><div class="lbl">المصروف</div></div>`:''}
+    </div>
+    ${['issued','paid'].includes(b.status) ? gbSheetsHtml(b) : ''}
+    ${editable ? gbBuilderHtml() : gbLinesHtml(b)}`;
+  if(editable) gbRenderRows();
+}
+function gbIncludedTotal(){ return gbR2(GB.rows.filter(r=>r.included).reduce((a,r)=>a+Number(r.total||0),0)); }
+
+// ---------- بناء المستحقين (مسودة) ----------
+function gbBuilderHtml(){
+  const govs = [...new Map(GB.rows.filter(r=>r.gov_id).map(r=>[r.gov_id,{id:r.gov_id,name:r.gov,code:r.gov_code}])).values()]
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code),'en',{numeric:true}));
+  const types = GB.b.eligible_contract_types || [];
+  return `
+    <div class="card" style="padding:0;overflow:hidden;">
+      <div style="padding:14px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;">
+        <div><h3 style="margin:0;">👥 مستحقو الدفعة</h3>
+          <div class="subtle">حدد المشتغلين بالـ ✓ ثم طبّق المبلغ أو النسبة على المحددين، أو عدّل أي صف لوحده، ثم احفظ.</div></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span class="badge badge-navy">المحددون: <span class="nums" id="gb_sel_count">${GB.selected.size}</span></span>
+          <span class="badge badge-amber" id="gb_dirty_badge" style="${GB.dirty.size?'':'display:none'}">تعديلات غير محفوظة: <span class="nums" id="gb_dirty_count">${GB.dirty.size}</span></span>
+          <button class="btn btn-primary btn-sm" id="gb_save_btn" onclick="gbSaveLines()">💾 حفظ المستحقين</button>
+        </div>
+      </div>
+      <div class="grid cols-4" style="padding:0 14px;gap:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));">
+        <div class="field" style="margin:0;"><label>بحث</label>
+          <input id="gb_q" class="input" placeholder="الاسم / الرقم القومي / الكود" value="${esc(GB.f.q)}" oninput="GB.f.q=this.value;gbRenderRows()"></div>
+        <div class="field" style="margin:0;"><label>المحافظة / الجهة</label>
+          <select id="gb_gov" class="input" onchange="GB.f.gov=this.value;gbRenderRows()">
+            <option value="">الكل</option>
+            ${govs.map(g=>`<option value="${esc(g.id)}" ${String(GB.f.gov)===String(g.id)?'selected':''}>${esc(g.code||'')} — ${esc(g.name||'')}</option>`).join('')}
+          </select></div>
+        <div class="field" style="margin:0;"><label>نوع التعاقد</label>
+          <select id="gb_type" class="input" onchange="GB.f.type=this.value;gbRenderRows()">
+            <option value="">الكل</option>
+            ${types.map(t=>`<option value="${t}" ${GB.f.type===t?'selected':''}>${esc(GB.types[t])}</option>`).join('')}
+          </select></div>
+        <div class="field" style="margin:0;"><label>العرض</label>
+          <select id="gb_show" class="input" onchange="GB.f.show=this.value;gbRenderRows()">
+            <option value="all" ${GB.f.show==='all'?'selected':''}>الكل</option>
+            <option value="in" ${GB.f.show==='in'?'selected':''}>في الدفعة فقط</option>
+            <option value="out" ${GB.f.show==='out'?'selected':''}>غير مضافين</option>
+          </select></div>
+      </div>
+      <div style="margin:12px 14px;padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc;">
+        <div class="subtle" style="margin-bottom:8px;">تطبيق جماعي على المحددين</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:end;">
+          <div class="field" style="margin:0;"><label>طريقة الحساب</label>
+            <select id="gb_bulk_m" class="input" onchange="gbBulkFields()">
+              <option value="fixed">مبلغ ثابت</option><option value="percent">نسبة من أساس</option>
+            </select></div>
+          <div class="field gb-bf gb-bf-fixed" style="margin:0;"><label>المبلغ (ج.م)</label><input id="gb_bulk_amount" type="number" min="0" step="0.01" class="input"></div>
+          <div class="field gb-bf gb-bf-percent" style="margin:0;display:none;"><label>الأساس (ج.م)</label><input id="gb_bulk_base" type="number" min="0" step="0.01" class="input"></div>
+          <div class="field gb-bf gb-bf-percent" style="margin:0;display:none;"><label>النسبة %</label><input id="gb_bulk_pct" type="number" min="0" step="0.001" class="input"></div>
+          <button class="btn btn-primary btn-sm" onclick="gbApplyBulk()">تطبيق على المحددين</button>
+          <button class="btn btn-danger-outline btn-sm" onclick="gbRemoveSelected()">إزالة المحددين من الدفعة</button>
+        </div>
+      </div>
+      <div class="table-wrap" style="max-height:62vh;overflow:auto;">
+        <table>
+          <thead style="position:sticky;top:0;z-index:2;background:#fff;"><tr>
+            <th style="width:34px;"><input type="checkbox" id="gb_all" title="تحديد الكل الظاهر" onchange="gbToggleVisible(this.checked)"></th>
+            <th>الاسم</th><th>الرقم القومي</th><th>الكود</th><th>التعاقد</th><th>المحافظة / الجهة</th>
+            <th>طريقة الحساب</th><th>القيمة</th><th>المبلغ</th><th>ملاحظة</th>
+          </tr></thead>
+          <tbody id="gb_rows"></tbody>
+        </table>
+      </div>
+      <div style="padding:10px 14px;border-top:1px solid var(--border);" class="subtle" id="gb_rows_foot"></div>
+    </div>`;
+}
+function gbFiltered(){
+  const q = String(GB.f.q||'').trim().toLowerCase();
+  return GB.rows.filter(r =>
+    (!q || String(r.name).toLowerCase().includes(q) || String(r.nid).includes(q) || String(r.code).toLowerCase().includes(q)) &&
+    (!GB.f.gov || String(r.gov_id)===String(GB.f.gov)) &&
+    (!GB.f.type || r.contract_type===GB.f.type) &&
+    (GB.f.show==='all' || (GB.f.show==='in' ? r.included : !r.included)));
+}
+function gbRowHtml(r){
+  const id = esc(r.id), sel = GB.selected.has(String(r.id));
+  return `<tr data-id="${id}" style="${r.included?'background:#f3faf6;':''}">
+    <td><input type="checkbox" ${sel?'checked':''} onchange="gbToggleRow(${jsa(r.id)},this.checked)"></td>
+    <td><strong>${esc(r.name)}</strong>${r.included?' <span class="badge badge-success" style="font-size:11px;">في الدفعة</span>':''}</td>
+    <td class="nums">${esc(r.nid||'—')}</td>
+    <td class="nums">${esc(r.code||'—')}</td>
+    <td>${esc(GB.types[r.contract_type]||r.contract_type)}</td>
+    <td>${esc(r.gov||'—')}</td>
+    <td><select class="input" style="min-width:120px;" onchange="gbRowSet(${jsa(r.id)},'calc',this.value)">
+      <option value="fixed" ${r.calc==='fixed'?'selected':''}>مبلغ ثابت</option>
+      <option value="percent" ${r.calc==='percent'?'selected':''}>نسبة من أساس</option></select></td>
+    <td style="white-space:nowrap;">${r.calc==='percent'
+      ? `<input type="number" class="input" style="width:96px;" min="0" step="0.01" placeholder="الأساس" value="${esc(r.base)}" onchange="gbRowSet(${jsa(r.id)},'base',this.value)">
+         <input type="number" class="input" style="width:70px;" min="0" step="0.001" placeholder="%" value="${esc(r.pct)}" onchange="gbRowSet(${jsa(r.id)},'pct',this.value)">`
+      : `<input type="number" class="input" style="width:110px;" min="0" step="0.01" placeholder="المبلغ" value="${esc(r.amount)}" onchange="gbRowSet(${jsa(r.id)},'amount',this.value)">`}</td>
+    <td class="nums" style="font-weight:700;">${r.included?gbMoney(r.total):'—'}</td>
+    <td><input class="input" style="min-width:110px;" value="${esc(r.note)}" onchange="gbRowSet(${jsa(r.id)},'note',this.value)"></td>
+  </tr>`;
+}
+function gbRenderRows(){
+  const body = document.getElementById('gb_rows'); if(!body) return;
+  const list = gbFiltered();
+  body.innerHTML = list.length ? list.map(gbRowHtml).join('') : `<tr><td colspan="10" class="subtle" style="text-align:center;padding:20px;">لا يوجد مشتغلون مطابقون للفلاتر.</td></tr>`;
+  const all = document.getElementById('gb_all');
+  if(all) all.checked = list.length>0 && list.every(r=>GB.selected.has(String(r.id)));
+  const foot = document.getElementById('gb_rows_foot');
+  if(foot) foot.textContent = `المعروض ${list.length} من ${GB.rows.length} — المضافون للدفعة ${GB.rows.filter(r=>r.included).length}`;
+  gbRefreshKpis();
+}
+function gbRefreshKpis(){
+  const t = gbIncludedTotal(), max = Number(GB.b?.max_approval_amount||0);
+  const set = (id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v;};
+  set('gb_k_count', GB.rows.filter(r=>r.included).length);
+  set('gb_k_total', gbMoney(t)); set('gb_k_left', gbMoney(max-t));
+  set('gb_sel_count', GB.selected.size); set('gb_dirty_count', GB.dirty.size);
+  const db = document.getElementById('gb_dirty_badge'); if(db) db.style.display = GB.dirty.size?'':'none';
+}
+function gbToggleRow(id,on){ on?GB.selected.add(String(id)):GB.selected.delete(String(id)); gbRefreshKpis();
+  const all=document.getElementById('gb_all'); const list=gbFiltered(); if(all) all.checked=list.length>0&&list.every(r=>GB.selected.has(String(r.id))); }
+function gbToggleVisible(on){ gbFiltered().forEach(r=> on?GB.selected.add(String(r.id)):GB.selected.delete(String(r.id))); gbRenderRows(); }
+function gbBulkFields(){ const m=document.getElementById('gb_bulk_m').value;
+  document.querySelectorAll('.gb-bf').forEach(el=>el.style.display = el.classList.contains('gb-bf-'+m)?'':'none'); }
+function gbCompute(r){
+  const v = r.calc==='percent' ? Number(r.base)*Number(r.pct)/100 : Number(r.amount);
+  return isFinite(v) ? gbR2(v) : 0;
+}
+function gbRowSet(id, k, val){
+  const r = GB.byId.get(String(id)); if(!r) return;
+  r[k] = val;
+  if(k==='calc'){ if(val==='percent'){ r.amount=''; } else { r.base=''; r.pct=''; } }
+  r.total = gbCompute(r);
+  if(k!=='note') r.included = r.total > 0 ? true : (k==='calc' ? r.included : false);
+  GB.dirty.add(String(id));
+  if(k==='calc' || k!=='note'){ const tr = document.querySelector(`#gb_rows tr[data-id="${CSS.escape(String(id))}"]`); if(tr) tr.outerHTML = gbRowHtml(r); }
+  gbRefreshKpis();
+}
+function gbApplyBulk(){
+  if(!GB.selected.size) return showToast('حدد مشتغلاً واحداً على الأقل','danger');
+  const m = document.getElementById('gb_bulk_m').value;
+  const amt = Number(document.getElementById('gb_bulk_amount')?.value);
+  const base = Number(document.getElementById('gb_bulk_base')?.value), pct = Number(document.getElementById('gb_bulk_pct')?.value);
+  if(m==='fixed' && !(amt>0)) return showToast('أدخل مبلغاً أكبر من صفر','danger');
+  if(m==='percent' && !(base>0 && pct>0)) return showToast('أدخل الأساس والنسبة','danger');
+  let n = 0;
+  GB.selected.forEach(id => { const r = GB.byId.get(id); if(!r) return;
+    r.calc = m; if(m==='fixed'){ r.amount = amt; r.base=''; r.pct=''; } else { r.base = base; r.pct = pct; r.amount=''; }
+    r.total = gbCompute(r); r.included = r.total>0; GB.dirty.add(id); n++; });
+  gbRenderRows(); showToast(`طُبّق على ${n} مشتغل — لا تنسَ الحفظ`,'success');
+}
+function gbRemoveSelected(){
+  const ids = [...GB.selected].filter(id => GB.byId.get(id)?.included);
+  if(!ids.length) return showToast('لا يوجد من المحددين من هو مضاف للدفعة','danger');
+  if(!confirm(`إزالة ${ids.length} من الدفعة؟`)) return;
+  ids.forEach(id => { const r = GB.byId.get(id); r.included = false; r.total = 0; GB.dirty.add(id); });
+  gbRenderRows();
+}
+async function gbSaveLines(){
+  if(!GB.dirty.size) return showToast('لا توجد تعديلات','info');
+  const upserts = [], removes = [];
+  for(const id of GB.dirty){
+    const r = GB.byId.get(id); if(!r) continue;
+    if(r.included && r.total>0){
+      upserts.push(r.calc==='percent'
+        ? {individual_id:r.id, calc_method:'percent', base_amount:Number(r.base), percent:Number(r.pct), note:r.note||null}
+        : {individual_id:r.id, calc_method:'fixed', amount:Number(r.amount), note:r.note||null});
+    } else if(r.line_id){ removes.push(r.id); }
+  }
+  const btn = document.getElementById('gb_save_btn'); if(btn) btn.disabled = true;
+  try{
+    const res = await callRPC('gd_save_lines', {p_batch_id: GB.batchId, p_lines: upserts, p_remove: removes});
+    GB.dirty = new Set();
+    showToast(`✅ تم الحفظ: ${Number(res?.saved||0)} سطر${Number(res?.removed||0)?` — حُذف ${res.removed}`:''}`,'success');
+    await renderGeneralDisbursementV1();
+  }catch(e){ showToast(e.message,'danger'); if(btn) btn.disabled = false; }
+}
+
+// ---------- عرض السطور (بعد المسودة) ----------
+function gbLinesHtml(b){
+  const lines = GB.lines||[];
+  const canRev = gbCan('prepare') && !b.is_reversal;
+  const paidTypes = new Set((b.sheets||[]).filter(s=>s.payment_status==='paid').map(s=>s.contract_type));
+  const groups = Object.keys(GB.types).filter(t=>lines.some(l=>l.contract_type===t));
+  if(!lines.length) return `<div class="card"><div class="empty-rich"><div class="icon">👥</div><h3>لا يوجد مستحقون</h3></div></div>`;
+  return groups.map(t => {
+    const ls = lines.filter(l=>l.contract_type===t);
+    return `<div class="card" style="margin-bottom:12px;">
+      <h3 style="margin:0 0 8px;">${esc(GB.types[t])} <span class="subtle">(${ls.length} — ${gbMoney(ls.reduce((a,l)=>a+Number(l.amount||0),0))})</span></h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>م</th><th>الاسم</th><th>الرقم القومي</th><th>الكود</th><th>المحافظة / الجهة</th><th>طريقة الحساب</th><th>المبلغ</th><th>ملاحظة</th><th></th></tr></thead>
+        <tbody>${ls.map((l,i)=>`<tr>
+          <td class="nums">${i+1}</td><td>${esc(l.full_name)}</td><td class="nums">${esc(l.national_id||'—')}</td><td class="nums">${esc(l.employee_code||'—')}</td>
+          <td>${esc(l.governorate_name||'—')}</td>
+          <td>${esc(GB.calc[l.calc_method]||l.calc_method)}${l.calc_method==='percent'?`<div class="subtle nums">${fmtNum(l.percent)}% من ${fmtNum(l.base_amount)}</div>`:''}</td>
+          <td class="nums" style="font-weight:700;${Number(l.amount)<0?'color:var(--danger)':''}">${gbMoney(l.amount)}</td>
+          <td>${esc(l.note||'')}${l.reversed?' <span class="badge badge-danger">معكوس</span>':''}</td>
+          <td>${canRev && paidTypes.has(t) && !l.reversed && !l.reverses_line_id ? `<button class="btn btn-danger-outline btn-sm" onclick="gbReverse(${jsa(l.id)})">قيد عكسي</button>`:''}</td>
+        </tr>`).join('')}</tbody></table></div></div>`;
+  }).join('');
+}
+function gbSheetsHtml(b){
+  return `<div class="card" style="margin-bottom:14px;">
+    <h3 style="margin:0 0 4px;">🧾 الكشوف الصادرة</h3>
+    <div class="subtle" style="margin-bottom:10px;">كشف مستقل لكل نوع تعاقد؛ يُطبع ويُصدَّر ويُصرف لوحده.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+      ${(b.sheets||[]).map(s=>`
+        <div style="border:1px solid var(--border);border-radius:12px;padding:12px;">
+          <div class="flex-between"><strong>${esc(GB.types[s.contract_type]||s.contract_type)}</strong>
+            ${s.payment_status==='paid'?'<span class="badge badge-success">مصروف</span>':'<span class="badge badge-navy">صادر — لم يُصرف</span>'}</div>
+          <div class="nums subtle" style="margin:6px 0;">${esc(s.document_number)}</div>
+          <div>عدد الأفراد: <strong class="nums">${Number(s.total_people||0)}</strong> — الإجمالي: <strong class="nums">${gbMoney(s.total_amount)}</strong></div>
+          ${s.payment_status==='paid'?`<div class="subtle">صُرف ${gbDate(s.paid_at)}${s.paid_by_name?' — '+esc(s.paid_by_name):''}</div>`:''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+            <button class="btn btn-outline btn-sm" onclick="gbExportSheet(${jsa(s.contract_type)})">⬇ Excel</button>
+            <button class="btn btn-outline btn-sm" onclick="gbPrintSheet(${jsa(s.contract_type)})">🖨 PDF</button>
+            ${s.payment_status!=='paid' && gbCan('approve')?`<button class="btn btn-success btn-sm" onclick="gbPaySheet(${jsa(s.id)},${jsa(GB.types[s.contract_type]||'')},${Number(s.total_amount||0)})">💵 تسجيل الصرف</button>`:''}
+          </div>
+        </div>`).join('')}
+    </div></div>`;
+}
+
+// ---------- الإجراءات ----------
+function gbReason(title, hint, onOk){
+  GB.reasonCb = onOk;
+  showModal('gbReasonModal', `
+    <div class="modal-box" dir="rtl" style="max-width:520px;">
+      <h3>${esc(title)}</h3><p class="sub">${esc(hint)}</p>
+      <div class="field"><label>السبب *</label><textarea id="gb_reason" rows="3"></textarea></div>
+      <div class="flex-end" style="margin-top:16px;">
+        <button class="btn btn-outline" onclick="closeModal('gbReasonModal')">تراجع</button>
+        <button class="btn btn-primary" id="gb_reason_ok" onclick="gbReasonOk()">تأكيد</button>
+      </div></div>`);
+}
+async function gbReasonOk(){
+  const r = (document.getElementById('gb_reason')?.value||'').trim();
+  if(!r) return showToast('اكتب السبب','danger');
+  const btn = document.getElementById('gb_reason_ok'); if(btn) btn.disabled = true;
+  try{ await GB.reasonCb(r); closeModal('gbReasonModal'); }catch(e){ showToast(e.message,'danger'); if(btn) btn.disabled = false; }
+}
+async function gbAction(act){
+  const b = GB.b || {}, id = GB.batchId;
+  const total = (b.status==='draft' && GB.rows.length) ? gbIncludedTotal() : (GB.lines||[]).reduce((a,l)=>a+Number(l.amount||0),0);
+  const done = async m => { showToast(m,'success'); GB.dirty = new Set(); await renderGeneralDisbursementV1(); };
+  try{
+    if(act==='submit'){
+      if(GB.dirty.size) return showToast('احفظ تعديلات المستحقين أولاً','danger');
+      if(!confirm(`إرسال الدفعة للمراجعة؟ الإجمالي ${gbMoney(total)}. لن يمكن تعديلها إلا لو أُرجعت.`)) return;
+      await callRPC('gd_submit_batch',{p_batch_id:id}); return done('✅ أُرسلت للمراجعة');
+    }
+    if(act==='approve'){
+      if(!confirm(`اعتماد الدفعة بإجمالي ${gbMoney(total)}؟`)) return;
+      await callRPC('gd_approve_batch',{p_batch_id:id}); return done('✅ تم الاعتماد');
+    }
+    if(act==='issue'){
+      if(!confirm('إصدار الكشوف؟ سيُنشأ كشف مرقّم لكل نوع تعاقد ولا يمكن تعديل الدفعة بعدها.')) return;
+      const n = await callRPC('gd_issue_batch',{p_batch_id:id}); return done(`✅ صدر ${n} كشف`);
+    }
+    if(act==='return') return gbReason('↩ إرجاع الدفعة للمُعِد','ستعود الدفعة مسودة ويظهر السبب للمُعِد.', async r => {
+      await callRPC('gd_return_batch',{p_batch_id:id,p_reason:r}); await done('تم الإرجاع'); });
+    if(act==='cancel') return gbReason('إلغاء الدفعة', `الدفعة «${b.title||''}» ستُلغى نهائياً.`, async r => {
+      await callRPC('gd_cancel_batch',{p_batch_id:id,p_reason:r}); await done('تم إلغاء الدفعة'); });
+  }catch(e){ showToast(e.message,'danger'); }
+}
+async function gbPaySheet(sheetId, typeLabel, amount){
+  if(!confirm(`تسجيل صرف كشف ${typeLabel} بإجمالي ${gbMoney(amount)}؟ لا يمكن التراجع؛ التصحيح بقيد عكسي فقط.`)) return;
+  try{ await callRPC('gd_mark_sheet_paid',{p_sheet_id:sheetId}); showToast('✅ تم تسجيل الصرف','success'); await renderGeneralDisbursementV1(); }
+  catch(e){ showToast(e.message,'danger'); }
+}
+function gbReverse(lineId){
+  const l = (GB.lines||[]).find(x=>x.id===lineId);
+  gbReason('قيد عكسي', `ستُنشأ دفعة عكسية بمبلغ −${fmtNum(l?.amount)} لـ ${l?.full_name||''}، تمر بالمراجعة والاعتماد والإصدار.`, async r => {
+    const nid = await callRPC('gd_reverse_line',{p_line_id:lineId,p_reason:r});
+    showToast('✅ أُنشئت الدفعة العكسية وأُرسلت للمراجعة','success'); GB.dirty = new Set(); gbOpenBatch(nid);
+  });
+}
+
+// ---------- المستندات: Excel و PDF ----------
+function gbSheetLines(type){ return (GB.lines||[]).filter(l=>l.contract_type===type); }
+async function gbExportSheet(type){
+  const b = GB.b||{}, s = (b.sheets||[]).find(x=>x.contract_type===type)||{}, lines = gbSheetLines(type);
+  await gbWriteXlsx([{name:GB.types[type], title:`كشف صرف — ${GB.types[type]}`, doc:s.document_number, lines, total:s.total_amount}],
+    `${s.document_number||b.batch_code}.xlsx`);
+}
+async function gbExportAll(){
+  const b = GB.b||{};
+  let lines = GB.lines||[];
+  if(b.status==='draft' && GB.rows.length){
+    if(GB.dirty.size && !confirm('يوجد تعديلات غير محفوظة؛ سيُصدَّر المحفوظ فقط. متابعة؟')) return;
+  }
+  const types = Object.keys(GB.types).filter(t=>lines.some(l=>l.contract_type===t));
+  if(!types.length) return showToast('لا يوجد مستحقون محفوظون','danger');
+  await gbWriteXlsx(types.map(t=>{const s=(b.sheets||[]).find(x=>x.contract_type===t)||{}; const ls=lines.filter(l=>l.contract_type===t);
+    return {name:GB.types[t], title:`كشف صرف — ${GB.types[t]}`, doc:s.document_number||'(مسودة — قبل الإصدار)', lines:ls, total:ls.reduce((a,l)=>a+Number(l.amount||0),0)};}),
+    `${b.batch_code||'دفعة'}_كل_الكشوف.xlsx`);
+}
+async function gbWriteXlsx(sheets, filename){
+  try{ await ensureXLSXV11(); }catch(e){}
+  if(typeof XLSX==='undefined') return showToast('مكتبة Excel لم تُحمّل','danger');
+  const b = GB.b||{};
+  const wb = XLSX.utils.book_new(); wb.Workbook = {Views:[{RTL:true}]};
+  sheets.forEach(sh => {
+    const rows = [
+      ['منصة العمل الموحد للأبحاث والدراسات الميدانية'], [sh.title], [`الدفعة: ${b.title||''} — ${GB.kinds[b.kind]||''}`], [],
+      ['رقم المستند', sh.doc||''], ['كود الدفعة', b.batch_code||''],
+      ['القرار', b.decision_no?`${b.decision_no}${b.decision_date?' بتاريخ '+b.decision_date:''}`:''],
+      ['عدد الأفراد', sh.lines.length], ['إجمالي الكشف', Number(sh.total||0)], ['ملاحظة', 'المبالغ قبل الاستقطاعات والضرائب'], [],
+      ['م','الاسم','الرقم الكودي','الرقم القومي','المحافظة / الجهة','طريقة الحساب','المبلغ','التوقيع']
+    ];
+    sh.lines.forEach((l,i)=>rows.push([i+1, l.full_name||'', l.employee_code||'', l.national_id||'', l.governorate_name||'',
+      l.calc_method==='percent'?`${l.percent}% من ${l.base_amount}`:(GB.calc[l.calc_method]||''), Number(l.amount||0), '']));
+    rows.push([]); rows.push(['','','','','','الإجمالي', Number(sh.total||0), '']);
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!merges'] = ['A1:H1','A2:H2','A3:H3'].map(r=>XLSX.utils.decode_range(r));
+    ws['!cols'] = [{wch:6},{wch:32},{wch:14},{wch:18},{wch:24},{wch:18},{wch:14},{wch:18}];
+    XLSX.utils.book_append_sheet(wb, ws, String(sh.name).slice(0,31));
+  });
+  XLSX.writeFile(wb, filename.replace(/[\\/:*?"<>|]/g,'_'));
+  showToast('✅ تم تجهيز الملف','success');
+}
+function gbPrintSheet(type){
+  const b = GB.b||{}, s = (b.sheets||[]).find(x=>x.contract_type===type)||{}, lines = gbSheetLines(type);
+  const w = window.open('','_blank','width=1100,height=850');
+  if(!w) return showToast('تعذر فتح نافذة الطباعة — اسمح بالنوافذ المنبثقة','danger');
+  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(s.document_number||'')}</title>
+    <style>body{font-family:Tahoma,Arial,sans-serif;margin:28px;color:#172033}h1,h2,p{margin:0 0 8px}
+    .head{text-align:center;border-bottom:2px solid #172033;padding-bottom:14px;margin-bottom:16px}
+    .meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0;font-size:13px}
+    .meta div{border:1px solid #ccd3dc;padding:8px;border-radius:6px}
+    table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #b8c0ca;padding:7px;text-align:right}
+    th{background:#eef2f6}.num{text-align:center;white-space:nowrap}.total{margin-top:12px;font-size:16px;font-weight:800}
+    .sign{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:40px;text-align:center;font-size:13px}
+    .sign div{border-top:1px solid #172033;padding-top:8px}
+    @media print{button{display:none}body{margin:12mm}}${typeof PRINT_DARK_CSS!=='undefined'?PRINT_DARK_CSS:''}</style></head><body>
+    <div class="head"><h2>منصة العمل الموحد للأبحاث والدراسات الميدانية</h2>
+      <h1>كشف صرف ${esc(GB.kinds[b.kind]||'')} — ${esc(GB.types[type]||'')}</h1><p>${esc(b.title||'')}</p></div>
+    <div class="meta">
+      <div><strong>رقم المستند:</strong> ${esc(s.document_number||'')}</div>
+      <div><strong>الفئة:</strong> ${esc(GB.types[type]||'')}</div>
+      <div><strong>عدد الأفراد:</strong> ${lines.length}</div>
+      <div><strong>القرار:</strong> ${esc(b.decision_no||'—')}${b.decision_date?' — '+esc(gbDate(b.decision_date)):''}</div>
+      <div><strong>تاريخ الإصدار:</strong> ${esc(gbDate(s.issued_at))}</div>
+      <div><strong>إجمالي الكشف:</strong> ${esc(gbMoney(s.total_amount))}</div>
+    </div>
+    <table><thead><tr><th class="num">م</th><th>الاسم</th><th class="num">الرقم الكودي</th><th class="num">الرقم القومي</th><th>المحافظة / الجهة</th><th class="num">المبلغ</th><th>التوقيع</th></tr></thead>
+    <tbody>${lines.map((l,i)=>`<tr><td class="num">${i+1}</td><td>${esc(l.full_name)}</td><td class="num">${esc(l.employee_code||'—')}</td>
+      <td class="num">${esc(l.national_id||'—')}</td><td>${esc(l.governorate_name||'—')}</td><td class="num">${esc(gbMoney(l.amount))}</td><td style="min-width:90px"></td></tr>`).join('')}</tbody></table>
+    <div class="total">الإجمالي: ${esc(gbMoney(s.total_amount))}</div>
+    <p style="font-size:12px;color:#555;margin-top:6px;">المبالغ قبل الاستقطاعات والضرائب.</p>
+    <div class="sign"><div>أعدّه: ${esc(b.prepared_by_name||'')}</div><div>اعتمده: ${esc(b.approved_by_name||'')}</div><div>المسؤول المالي</div></div>
+    <div style="margin-top:18px;text-align:left;"><button onclick="window.print()">طباعة / حفظ PDF</button></div>
+    </body></html>`);
+  w.document.close();
+}
+
+// ======================= التكليفات (الأدمن) =======================
+async function gbRenderOfficers(){
+  setBreadcrumb([{label:'الصرف العام', action:"goToGeneralBatchesV1('list')"}, {label:'تكليفات المسؤولين'}]);
+  if(!gbCan('is_admin')) throw new Error('التكليفات للأدمن فقط');
+  const [list, {data:users, error}] = await Promise.all([
+    callRPC('gd_list_officers',{}),
+    sb.from('profiles').select('id, full_name, role, is_active').eq('is_active',true).neq('role','admin').order('full_name')
+  ]);
+  if(error) throw error;
+  GB.users = users || [];
+  document.getElementById('content').innerHTML = `
+    <div class="flex-between" style="margin-bottom:12px;">
+      <div><h2 style="margin:0;font-size:20px;">👤 تكليفات مسؤولي الصرف العام</h2>
+        <div class="subtle" style="margin-top:4px;">الصلاحية من التكليف فقط وتسقط فور إلغائه. من يُعِدّ دفعة لا يعتمدها.</div></div>
+      <button class="btn btn-primary btn-sm" onclick="gbOfficerForm()">+ تكليف مستخدم</button>
+    </div>
+    ${gbTabs()}
+    <div class="card">${(list||[]).length?`<div class="table-wrap"><table>
+      <thead><tr><th>المستخدم</th><th>الصلاحيات</th><th>ملاحظة</th><th>تاريخ التكليف</th><th></th></tr></thead>
+      <tbody>${list.map(o=>`<tr>
+        <td><strong>${esc(o.full_name||'')}</strong><div class="subtle">${esc(GB.roleAr[o.role]||o.role||'')}</div></td>
+        <td>${o.can_prepare?'<span class="badge badge-teal">إعداد</span>':''} ${o.can_approve?'<span class="badge badge-navy">اعتماد وإصدار وصرف</span>':''}</td>
+        <td>${esc(o.note||'')}</td><td>${gbDate(o.assigned_at)}<div class="subtle">${esc(o.assigned_by_name||'')}</div></td>
+        <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" onclick="gbOfficerForm(${jsa(o.profile_id)},${!!o.can_prepare},${!!o.can_approve},${jsa(o.note||'')})">تعديل</button>
+          <button class="btn btn-danger-outline btn-sm" onclick="gbRevokeOfficer(${jsa(o.profile_id)},${jsa(o.full_name||'')})">إلغاء التكليف</button></td>
+      </tr>`).join('')}</tbody></table></div>`
+    :`<div class="empty-rich"><div class="icon">👤</div><h3>لا توجد تكليفات سارية</h3><p>الأدمن وحده يرى الصرف العام حالياً.</p></div>`}</div>`;
+}
+function gbOfficerForm(pid, prep, appr, note){
+  showModal('gbOfficerModal', `
+    <div class="modal-box" dir="rtl" style="max-width:560px;">
+      <h3>${pid?'✏️ تعديل تكليف':'+ تكليف مستخدم بالصرف العام'}</h3>
+      <p class="sub">يمكن إعطاء الصلاحيتين لنفس الشخص، لكنه لن يعتمد دفعة أعدّها بنفسه.</p>
+      <div class="field"><label>المستخدم *</label>
+        <select id="gb_off_user" ${pid?'disabled':''}><option value="">— اختر —</option>
+          ${(GB.users||[]).map(u=>`<option value="${esc(u.id)}" ${u.id===pid?'selected':''}>${esc(u.full_name||'')} — ${esc(GB.roleAr[u.role]||u.role)}</option>`).join('')}
+        </select></div>
+      <div style="display:flex;gap:18px;margin:12px 0;flex-wrap:wrap;">
+        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="gb_off_prep" ${prep?'checked':''}> إعداد الدفعات والمستحقين</label>
+        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="gb_off_appr" ${appr?'checked':''}> اعتماد وإصدار وتسجيل صرف</label>
+      </div>
+      <div class="field"><label>ملاحظة</label><input id="gb_off_note" value="${esc(note||'')}"></div>
+      <div class="flex-end" style="margin-top:18px;">
+        <button class="btn btn-outline" onclick="closeModal('gbOfficerModal')">إلغاء</button>
+        <button class="btn btn-primary" id="gb_off_submit" onclick="gbSaveOfficer(${jsa(pid||'')})">💾 حفظ</button>
+      </div></div>`);
+}
+async function gbSaveOfficer(pid){
+  const uid = pid || document.getElementById('gb_off_user')?.value;
+  const p = document.getElementById('gb_off_prep')?.checked, a = document.getElementById('gb_off_appr')?.checked;
+  if(!uid) return showToast('اختر المستخدم','danger');
+  if(!p && !a) return showToast('اختر صلاحية واحدة على الأقل','danger');
+  const btn = document.getElementById('gb_off_submit'); if(btn) btn.disabled = true;
+  try{ await callRPC('gd_assign_officer',{p_profile_id:uid,p_can_prepare:!!p,p_can_approve:!!a,p_note:(document.getElementById('gb_off_note')?.value||'').trim()||null});
+    closeModal('gbOfficerModal'); showToast('✅ تم حفظ التكليف','success'); await renderGeneralDisbursementV1();
+  }catch(e){ showToast(e.message,'danger'); if(btn) btn.disabled = false; }
+}
+async function gbRevokeOfficer(pid, name){
+  if(!confirm(`إلغاء تكليف ${name}؟ سيفقد الوصول للصرف العام فوراً.`)) return;
+  try{ await callRPC('gd_revoke_officer',{p_profile_id:pid}); showToast('تم إلغاء التكليف','success'); await renderGeneralDisbursementV1(); }
+  catch(e){ showToast(e.message,'danger'); }
+}
+window.addEventListener('beforeunload', e => { if(gbHasUnsaved() && state?.tab==='general-disbursement'){ e.preventDefault(); e.returnValue=''; } });
+
+</script>
 </body>
 </html>
