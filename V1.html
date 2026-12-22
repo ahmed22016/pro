@@ -2813,8 +2813,13 @@ const JOB_GROUPS={
   clerical:{t:'الكتابية',lv:['الأولى (أ)','الأولى (ب)','الثانية (أ)','الثانية (ب)','الثالثة (أ)','الثالثة (ب)','الثالثة (ج)','الرابعة (أ)','الرابعة (ب)']},
   craft:{t:'الحرفية والخدمة المعاونة',lv:['الثاني (أ)','الثاني (ب)','الثالث (أ)','الثالث (ب)','الثالث (ج)','الرابع (أ)','الرابع (ب)','الخامس (أ)','الخامس (ب)','السادس (أ)','السادس (ب)']}
 };
-const JOB_POSITIONS={none:'موظف ميدانى',section_head:'رئيس قسم',dept_manager:'مدير إدارة',general_manager:'مدير عام',
-  central_head:'رئيس إدارة مركزية',sector_head:'رئيس قطاع',driver:'سائق',auxiliary:'خدمات معاونة',other:'أخرى'};
+const JOB_POSITION_GROUPS=[
+  {t:'الوظائف الميدانية',items:{field_reviewer:'مراجع ميداني',field_researcher:'باحث ميداني',office_followup:'مسؤول متابعة المكتب',
+    central_followup:'مسؤول متابعة الإدارة المركزية',admin_unit_head:'مسؤول الوحدة الإدارية',custodian:'أمين عهدة'}},
+  {t:'الوظائف الإدارية',items:{section_head:'رئيس قسم',dept_manager:'مدير إدارة',general_manager:'مدير عام',
+    central_head:'رئيس إدارة مركزية',sector_head:'رئيس قطاع',driver:'سائق',auxiliary:'خدمات معاونة',other:'أخرى'}}
+];
+const JOB_POSITIONS=Object.assign({},...JOB_POSITION_GROUPS.map(g=>g.items));
 const JOB_TOP_LEVELS=['الممتازة','العالية','مدير عام'];
 
 /* Reason an internal employee is not available for field work, or '' when available. */
@@ -2888,7 +2893,8 @@ function jobSectionHtml(pfx,w={},opts={}){
       <div class="form-row">
         <div class="field"><label>الوظيفة الإدارية *</label>
           <select id="${pfx}_job_pos" ${dis} onchange="jobUpdateVerdict('${pfx}')">
-            ${Object.entries(JOB_POSITIONS).map(([k,v])=>`<option value="${k}" ${(w.admin_position||'none')===k?'selected':''}>${v}</option>`).join('')}
+            <option value="" ${w.admin_position && JOB_POSITIONS[w.admin_position]?'':'selected'}>— اختر —</option>
+            ${JOB_POSITION_GROUPS.map(g=>`<optgroup label="${esc(g.t)}">${Object.entries(g.items).map(([k,v])=>`<option value="${k}" ${w.admin_position===k?'selected':''}>${esc(v)}</option>`).join('')}</optgroup>`).join('')}
           </select></div>
         <div class="field"><label>مسمى آخر (لو «أخرى»)</label>
           <input id="${pfx}_job_pos_other" ${dis} value="${esc(w.admin_position_other||'')}"></div>
