@@ -3786,8 +3786,8 @@ async function c12022Request(n,p){
   }
   if(n==='c1202_execution_report'){
     const ids=c12022AllowedIds();if(!ids.length)return [];
-    const lists=await Promise.all(ids.map(g=>callRPC('get_field_execution_researcher_report_v11',{
-      p_project_id:p.p_project_id,p_cycle_id:p.p_cycle_id??null,p_governorate_id:g
+    const lists=await Promise.all(ids.map(g=>callRPC('get_field_execution_researcher_report_v12',{
+      p_project_id:p.p_project_id,p_cycle_id:p.p_cycle_id??null,p_governorate_id:g,p_sixth_no:p.p_sixth_no??null
     })));
     return lists.flat().filter(r=>c1202AllowGov(c12022ScopedGov(r))).sort(c1202SlotOrder);
   }
@@ -8886,7 +8886,7 @@ async function loadProjectDashboardRows(){
       sb.from('projects')
         .select('id,name,code,start_date,end_date,status,project_mode,created_at')
         .order('created_at',{ascending:false}),
-      callRPC('get_projects_dashboard_v11').catch(err=>{
+      callRPC('get_projects_dashboard_v12').catch(err=>{
         console.warn('[C1.22.4] Project KPI summary unavailable; listing projects without KPI values:',err);
         return [];
       })
@@ -8906,7 +8906,7 @@ async function loadProjectDashboardRows(){
     return (data||[]).map(p=>({...p,slots:null,filled:null,assignments:null,units:null,completedUnits:null,completionPct:null}));
   }
   try {
-    const data = await callRPC('get_projects_dashboard_v11');
+    const data = await callRPC('get_projects_dashboard_v12');
     if(!Array.isArray(data)) throw new Error('RPC returned an unexpected result');
     return data;
   } catch(err) {
@@ -9644,7 +9644,7 @@ async function renderProjectDetail(){
       c1202Restricted()?Promise.resolve(false):callRPC('can_manage_project_finance_v11',{p_project_id:proj.id}),
       c1202Restricted()?c12023Cached('project-operate',{pid:proj.id},()=>callRPC('can_operate_project_v11',{p_project_id:proj.id}),45000):callRPC('can_operate_project_v11',{p_project_id:proj.id}),
       proj.project_mode==='recurring'
-        ? callRPC('get_project_cycles_v11',{p_project_id:proj.id})
+        ? callRPC('get_project_cycles_v12',{p_project_id:proj.id})
         : Promise.resolve([])
     ]);
 
@@ -9655,7 +9655,7 @@ async function renderProjectDetail(){
 
     if(proj.project_mode==='recurring'){
       if(!state.projectCycles.some(x=>x.id===state.activeCycleId)){
-        const cy=state.projectCycles.find(x=>x.status==='open')||state.projectCycles[0]||null;
+        const cy=state.projectCycles.find(x=>x.is_current)||state.projectCycles.find(x=>x.status==='open')||state.projectCycles[0]||null;
         state.activeCycleId=cy?.id||null;
       }
     }else{
@@ -9717,7 +9717,7 @@ async function renderProjectDetail(){
                 <select class="input" style="width:auto;min-width:230px;padding:6px 9px;background:#fff;color:#102A43;"
                         onchange="selectProjectCycleRC1E(this.value)">
                   <option value="">— اختر الدورة —</option>
-                  ${state.projectCycles.map(cy=>`<option value="${cy.id}" ${cy.id===state.activeCycleId?'selected':''}>${esc(cy.cycle_code)} · ${fmtDate(cy.start_date)} → ${fmtDate(cy.end_date)}</option>`).join('')}
+                  ${state.projectCycles.map(cy=>`<option value="${cy.id}" ${cy.id===state.activeCycleId?'selected':''}>${cy.status==='open'?'':'🔒 '}${esc(cy.cycle_code)} · ${fmtDate(cy.start_date)} → ${fmtDate(cy.end_date)}</option>`).join('')}
                 </select>`:''}
             </div>
           </div>
@@ -13738,19 +13738,44 @@ async function renderProjectCyclesRC1E(proj){
     return;
   }
   try{
-    const cycles=await callRPC('get_project_cycles_v11',{p_project_id:proj.id})||[];
+    const cycles=await callRPC('get_project_cycles_v12',{p_project_id:proj.id})||[];
     state.projectCycles=cycles;
-    body.innerHTML=`<div class="v11-note"><strong>الدورة</strong> = تشغيل متكرر للمشروع بفترة وإطار ومستهدف مستقلين. القالب العام للهيكل والأسعار يُحفظ Snapshot عند إنشاء الدورة.</div>
+    body.innerHTML=`<div class="v11-note"><strong>الدورة</strong> = تشغيل متكرر للمشروع بفترة وإطار ومستهدف مستقلين. القالب العام للهيكل والأسعار يُحفظ Snapshot عند إنشاء الدورة. إغلاق الدورة يمنع تعديل إطارها وإسنادها وتنفيذها، وتظل تسويتها متاحة.</div>
       <div class="v11-section-title"><div><h3 style="margin:0;">🔄 دورات المشروع</h3><div class="subtle">المدة الافتراضية: ${proj.default_cycle_days||'—'} يوم</div></div>
       ${state.currentProjectCanManage?`<button class="btn btn-amber btn-sm" onclick="openCreateCycleRC1E(${jsa(proj.id)})">+ دورة جديدة</button>`:''}</div>
-      ${cycles.length?`<div class="card" style="padding:0;overflow:hidden;"><div class="table-wrap"><table><thead><tr><th>الدورة</th><th>الفترة</th><th>إطار العمل</th><th>المستهدف</th><th>كامل</th><th>جزئي</th><th>مستبعد</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${cycles.length?`<div class="card" style="padding:0;overflow:hidden;"><div class="table-wrap"><table><thead><tr><th>الدورة</th><th>الفترة</th><th>إطار العمل</th><th>المستهدف</th><th>وحدات الإطار</th><th>المسند</th><th>كامل</th><th>جزئي</th><th>مستبعد</th><th>متبقٍ</th><th>الحالة</th><th></th></tr></thead><tbody>
         ${cycles.map(c=>`<tr><td><strong class="nums">${esc(c.cycle_code)}</strong><div class="subtle">${esc(c.title||'')}</div></td>
         <td class="nums">${fmtDate(c.start_date)} → ${fmtDate(c.end_date)}</td><td>${esc(c.frame_name||c.frame_code||'—')}<div class="subtle">${esc(c.frame_reference||'')}</div></td>
-        <td class="nums">${fmtNum(c.target_count||0)}</td><td class="nums">${fmtNum(c.execution_full||0)}</td><td class="nums">${fmtNum(c.execution_partial||0)}</td><td class="nums">${fmtNum(c.execution_excluded||0)}</td>
+        <td class="nums">${fmtNum(c.target_count||0)}</td><td class="nums">${fmtNum(c.units_total||0)}</td><td class="nums">${fmtNum(c.execution_target||0)}</td><td class="nums">${fmtNum(c.execution_full||0)}</td><td class="nums">${fmtNum(c.execution_partial||0)}</td><td class="nums">${fmtNum(c.execution_excluded||0)}</td><td class="nums">${fmtNum(cycleRemainingV12(c))}</td>
         <td><span class="badge ${c.status==='open'?'badge-success':'badge-navy'}">${cycleStatusArRC1E(c.status)}</span></td>
-        <td><button class="link-btn" onclick="selectProjectCycleRC1E(${jsa(c.id)})">${c.id===state.activeCycleId?'محددة':'اختيار'}</button></td></tr>`).join('')}
+        <td><button class="link-btn" onclick="selectProjectCycleRC1E(${jsa(c.id)})">${c.id===state.activeCycleId?'محددة':'اختيار'}</button>
+        ${state.currentProjectCanManage&&['open','draft'].includes(c.status)?`<button class="link-btn" style="color:var(--danger);" onclick="openCycleStatusV12(${jsa(c.id)},'closed')">🔒 إغلاق</button>`:''}
+        ${state.currentProjectCanManage&&['closed','settled'].includes(c.status)?`<button class="link-btn" onclick="openCycleStatusV12(${jsa(c.id)},'open')">🔓 إعادة فتح</button>`:''}</td></tr>`).join('')}
       </tbody></table></div></div>`:`<div class="empty-rich"><div class="icon">🔄</div><h3>لا توجد دورات بعد</h3></div>`}`;
   }catch(e){showError('projectBody',e.message);}
+}
+
+function cycleRemainingV12(c){ return Number(c.execution_in_progress||0)+Number(c.execution_not_started||0); }
+function openCycleStatusV12(id,status){
+  const c=finCycleInfo(id); if(!c) return;
+  const left=cycleRemainingV12(c),free=Math.max(0,Number(c.units_total||0)-Number(c.execution_target||0));
+  const closing=status==='closed';
+  showModal('cycleStatusV12Modal',`<div class="modal-box"><h3>${closing?'🔒 إغلاق':'🔓 إعادة فتح'} الدورة ${esc(c.cycle_code)}</h3>
+    ${closing?`<p>بعد الإغلاق يتوقف رفع الإطار والإسناد وتعديل التنفيذ لهذه الدورة، وتثبت أسعارها. التسوية وصرف مستحقاتها يظلان متاحين، ويمكن إعادة فتحها.</p>
+      ${left||free?`<div class="v11-warning">⚠ في هذه الدورة ${left?`<strong>${fmtNum(left)}</strong> استمارة مسندة لم تكتمل`:''}${left&&free?' و':''}${free?`<strong>${fmtNum(free)}</strong> وحدة غير مسندة`:''}.
+        ${left?'الباحث الذي له استمارات غير مكتملة لا يمكن إنهاء تسكينه قبل معالجتها.':''}</div>`:''}`
+    :`<p>سيعود رفع الإطار والإسناد وتعديل التنفيذ متاحًا لهذه الدورة. أي تغيير في تنفيذها يغيّر تسويتها، والمديونية المرحّلة منها.</p>`}
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('cycleStatusV12Modal')">إلغاء</button>
+      <button id="cycleStatusV12Go" class="btn ${closing?'btn-danger':'btn-primary'}" onclick="submitCycleStatusV12(${jsa(id)},${jsa(status)})">${closing?'إغلاق الدورة':'إعادة الفتح'}</button></div></div>`);
+}
+async function submitCycleStatusV12(id,status){
+  const b=document.getElementById('cycleStatusV12Go'); if(b) b.disabled=true;
+  try{
+    await callRPC('set_project_cycle_status_v12',{p_cycle_id:id,p_status:status});
+    closeModal('cycleStatusV12Modal');
+    showToast(status==='closed'?'✅ تم إغلاق الدورة':'✅ تمت إعادة فتح الدورة','success');
+    await renderProjectCyclesRC1E(state.activeProjectCache);
+  }catch(e){ if(b) b.disabled=false; showToast(e.message,'danger'); }
 }
 
 function openCreateCycleRC1E(projectId){
@@ -17513,7 +17538,8 @@ async function financeQ1LoadBatches(projectId){
   return financeQ1.batches;
 }
 
-async function financeQ1EnrichOverviewRows(projectId,pos){
+async function financeQ1EnrichOverviewRows(projectId,pos,cycleId=null,cycleMap=null){
+  if(cycleId && !cycleMap) cycleMap=await finCycleMap(projectId);
   const rows=(pos||[]).map(x=>({...x}));
   const individualIds=[...new Set(rows.map(x=>x.individual_id).filter(Boolean))];
 
@@ -17537,7 +17563,7 @@ async function financeQ1EnrichOverviewRows(projectId,pos){
       : Promise.resolve({data:[],error:null}),
 
     sb.from('financial_ledger')
-      .select('individual_id,amount,status')
+      .select('id,individual_id,amount,status')
       .eq('project_id',projectId)
       .eq('entry_type','training')
       .in('status',['approved','posted','paid']),
@@ -17551,8 +17577,9 @@ async function financeQ1EnrichOverviewRows(projectId,pos){
 
   const workers=workersRes.error ? [] : (workersRes.data||[]);
   const assignments=assignmentsRes.error ? [] : (assignmentsRes.data||[]);
-  const trainingEntries=trainingLedgerRes.error ? [] : (trainingLedgerRes.data||[]);
-  const trainingDocs=trainingDocsRes.error ? [] : (trainingDocsRes.data||[]);
+  const ownOnly=(kind,list)=>cycleId?finInCycle(cycleMap,kind,list,cycleId):list;
+  const trainingEntries=ownOnly('ledger',trainingLedgerRes.error ? [] : (trainingLedgerRes.data||[]));
+  const trainingDocs=ownOnly('documents',trainingDocsRes.error ? [] : (trainingDocsRes.data||[]));
 
   const workerMap=new Map(workers.map(w=>[String(w.id),w]));
 
@@ -18405,6 +18432,7 @@ async function confirmPaymentSheetQ2(sheetId,batchId){
         const base=financeQ2IAdvanceBase(line);
         toInsert.push({
           project_id:batch.project_id,
+          ...(batch.cycle_id?{cycle_id:batch.cycle_id}:{}),
           individual_id:line.individual_id,
           assignment_id:line.assignment_id||null,
           advance_no:no,
@@ -18546,7 +18574,7 @@ async function confirmPaymentSheetQ2(sheetId,batchId){
       financial_effect:financeQ2IIsAdvanceBatch(batch)?'advance':'payment'
     });
 
-    if(batch.batch_type==='final_settlement'){
+    if(batch.batch_type==='final_settlement' && !batch.cycle_id){
       const ids=payable.map(x=>x.individual_id);
       const pr=await sb.from('v_project_financial_position_v11').select('individual_id,net_due')
         .eq('project_id',batch.project_id).in('individual_id',ids);
@@ -18676,8 +18704,8 @@ async function financeQ2DRefreshPrices(batchId){
   if(!batch) return;
   try{
     const [ratesRes,factorsRes]=await Promise.all([
-      sb.from('project_rates').select('*').eq('project_id',batch.project_id).eq('status','active'),
-      sb.from('execution_status_factors').select('status_key,factor,is_configured').eq('project_id',batch.project_id)
+      finRatesRes(batch.project_id,batch.cycle_id||null),
+      finFactorsRes(batch.project_id,batch.cycle_id||null)
     ]);
     if(ratesRes.error) throw ratesRes.error;
     if(factorsRes.error) throw factorsRes.error;
@@ -18756,9 +18784,7 @@ async function financeQ2DLoadCandidates(batch){
     ]=await Promise.all([
       v11GetActiveAssignments(batch.project_id),
 
-      sb.from('v_project_financial_position_v11')
-        .select('*')
-        .eq('project_id',batch.project_id),
+      finPosRes(batch.project_id,batch.cycle_id||null),
 
       callRPC('get_field_execution_researcher_report_v11',{
         p_project_id:batch.project_id,
@@ -18766,14 +18792,9 @@ async function financeQ2DLoadCandidates(batch){
         p_governorate_id:null
       }).catch(()=>[]),
 
-      sb.from('project_rates')
-        .select('*')
-        .eq('project_id',batch.project_id)
-        .eq('status','active'),
+      finRatesRes(batch.project_id,batch.cycle_id||null),
 
-      sb.from('execution_status_factors')
-        .select('status_key,factor,is_configured')
-        .eq('project_id',batch.project_id),
+      finFactorsRes(batch.project_id,batch.cycle_id||null),
 
       sb.from('project_payment_batch_lines_v11')
         .select('*')
@@ -20182,7 +20203,7 @@ async function syncOneTrainingPaymentBatchQ1_2(eventId,silent=false){
   }
 
   const {data:event,error:eventErr}=await sb.from('training_events')
-    .select('id,project_id,event_code,title,start_date,end_date,status')
+    .select('id,project_id,event_code,title,start_date,end_date,status,cycle_id')
     .eq('id',eventId)
     .single();
   if(eventErr) throw eventErr;
@@ -20260,7 +20281,7 @@ async function syncOneTrainingPaymentBatchQ1_2(eventId,silent=false){
 
   const payload={
     project_id:event.project_id,
-    cycle_id:null,
+    cycle_id:event.cycle_id||null,
     source_training_event_id:event.id,
     batch_no:nextNo,
     batch_code:`${projectCode}-TRN-${eventCode}`,
@@ -20341,34 +20362,29 @@ async function renderProjectFinanceV11Tab(proj){
     </div>`;
 
   try{
+    const cycleId=finCycleIdOf(proj);
+    const cycleMap=cycleId?await finCycleMap(proj.id):null;
     const [
       posRes,
       docsRes,
       setRes,
       ratesRes,
-      batches
+      allBatches
     ]=await Promise.all([
-      sb.from('v_project_financial_position_v11')
-        .select('*')
-        .eq('project_id',proj.id)
-        .order('full_name'),
+      finPosRes(proj.id,cycleId),
 
       sb.from('financial_documents')
         .select('*')
         .eq('project_id',proj.id)
         .order('created_at',{ascending:false})
-        .limit(100),
+        .limit(cycleId?1000:100),
 
       sb.from('financial_settlements')
         .select('*, individuals(full_name)')
         .eq('project_id',proj.id)
         .order('snapshot_at',{ascending:false}),
 
-      sb.from('project_rates')
-        .select('*')
-        .eq('project_id',proj.id)
-        .eq('status','active')
-        .order('role'),
+      finRatesRes(proj.id,cycleId),
 
       financeQ1LoadBatches(proj.id)
     ]);
@@ -20379,11 +20395,12 @@ async function renderProjectFinanceV11Tab(proj){
     if(ratesRes.error) throw ratesRes.error;
 
     const pos=posRes.data||[];
-    const docs=docsRes.data||[];
+    const batches=cycleId?finInCycle(cycleMap,'batches',allBatches,cycleId):allBatches;
+    const docs=cycleId?finInCycle(cycleMap,'documents',docsRes.data||[],cycleId):(docsRes.data||[]);
     const sets=setRes.data||[];
     const rates=ratesRes.data||[];
 
-    const overviewData=await financeQ1EnrichOverviewRows(proj.id,pos);
+    const overviewData=await financeQ1EnrichOverviewRows(proj.id,pos,cycleId,cycleMap);
     const overviewRows=overviewData.rows||[];
 
     const entitlement=overviewRows.reduce(
@@ -20435,6 +20452,7 @@ async function renderProjectFinanceV11Tab(proj){
         `:''}
       </div>
 
+      ${finCycleNote(proj)}
       <div class="tabs" style="margin-bottom:14px;">
         ${tabs.map(([id,icon,label])=>`
           <button class="tab-btn ${financeQ1.tab===id?'active':''}"
@@ -20536,9 +20554,9 @@ function finLineIsAdmin(l,slotRole){
 }
 
 async function finProjectSummary(proj){
-  const posRes=await sb.from('v_project_financial_position_v11').select('*').eq('project_id',proj.id);
+  const posRes=await finPosRes(proj.id,finCycleIdOf(proj));
   if(posRes.error) throw posRes.error;
-  const enriched=await financeQ1EnrichOverviewRows(proj.id,posRes.data||[]);
+  const enriched=await financeQ1EnrichOverviewRows(proj.id,posRes.data||[],finCycleIdOf(proj));
   const batches=await financeQ1LoadBatches(proj.id);
   const data=await finOvLoad(proj,enriched.rows||[],batches);
   const field=data.workers.filter(w=>!w.is_admin);
@@ -20597,10 +20615,13 @@ function finOvMoney(v){
 }
 
 async function finOvLoad(proj,pos,batches){
-  const ids=(batches||[]).map(b=>b.id).filter(Boolean);
+  const cycleId=finCycleIdOf(proj);
+  const cycleMap=cycleId?await finCycleMap(proj.id):null;
+  const own=(kind,rows)=>cycleId?finInCycle(cycleMap,kind,rows,cycleId):rows;
+  batches=own('batches',batches||[]);
+  const ids=batches.map(b=>b.id).filter(Boolean);
   let lines=[],sheets=[],advances=[];
 
-  const cycleId=proj.project_mode==='recurring'?(state.activeCycleId||null):null;
   const [linesRes,sheetsRes,advRes,execRows,factorsRes,ratesRes,asgRes,fieldLedgerRes]=await Promise.all([
     ids.length
       ? fetchAllPagedV11(o=>sb.from('project_payment_batch_lines_v11')
@@ -20620,8 +20641,8 @@ async function finOvLoad(proj,pos,batches){
     callRPC('get_field_execution_researcher_report_v11',{
       p_project_id:proj.id,p_cycle_id:cycleId,p_governorate_id:null
     }).catch(err=>{console.warn('[finance overview] execution report:',err?.message||err);return null;}),
-    sb.from('execution_status_factors').select('status_key,factor,is_configured').eq('project_id',proj.id),
-    sb.from('project_rates').select('role,rate_type,amount,status').eq('project_id',proj.id).eq('status','active'),
+    finFactorsRes(proj.id,cycleId),
+    finRatesRes(proj.id,cycleId),
     fetchAllPagedV11(o=>sb.from('assignments')
       .select('id,individual_id',o).eq('project_id',proj.id).order('id')),
     fetchAllPagedV11(o=>sb.from('financial_ledger')
@@ -20633,13 +20654,13 @@ async function finOvLoad(proj,pos,batches){
   if(advRes.error) throw advRes.error;
   lines=linesRes.data||[];
   sheets=sheetsRes.data||[];
-  advances=advRes.data||[];
+  advances=own('advances',advRes.data||[]);
 
   const live=finOvLiveProduction(execRows,factorsRes?.error?[]:factorsRes?.data,
     ratesRes?.error?[]:ratesRes?.data,asgRes?.error?[]:asgRes?.data);
   if(fieldLedgerRes.error) throw fieldLedgerRes.error;
   const fieldLedger=new Map(),transportLedger=new Map();
-  for(const l of fieldLedgerRes.data||[]){
+  for(const l of own('ledger',fieldLedgerRes.data||[])){
     const k=String(l.individual_id||'');
     if(!k) continue;
     const m=l.entry_type==='transport'?transportLedger:fieldLedger;
@@ -21318,7 +21339,9 @@ async function renderFinanceRatesTab(proj){
     const activeOf=role=>all.filter(r=>r.role===role && r.status==='active' && !finIsStatusRate(r));
     const history=all.filter(r=>r.status!=='active');
 
+    const cyclePrices=finCycleIdOf(proj)?await finPrices(proj.id,finCycleIdOf(proj)):null;
     box.innerHTML=`
+      ${finCyclePricesCard(proj,cyclePrices,all.filter(r=>r.status==='active'),factorRows)}
       <div class="card">
         <div class="v11-section-title">
           <div>
@@ -21391,6 +21414,41 @@ async function renderFinanceRatesTab(proj){
 }
 
 const FIN_PRICED_STATUSES=[['full','استيفاء كامل'],['partial','استيفاء جزئي'],['excluded','مستبعد']];
+
+/* prices of the selected cycle against the project prices */
+function finPriceLines(rates,factorRows){
+  const f=finOvPricedFactors(factorRows);
+  return [...new Set((rates||[]).map(r=>r.role).filter(Boolean))].sort().map(role=>{
+    const p=finStatusPrices(rates,f,role);
+    return {role,text:`كامل ${fmtNum(p.full)} · جزئي ${fmtNum(p.partial)} · مستبعد ${fmtNum(p.excluded)}`};
+  });
+}
+function finCyclePricesCard(proj,saved,liveRates,liveFactors){
+  const id=finCycleIdOf(proj);
+  if(!id||!saved) return '';
+  const c=finCycleInfo(id);
+  const own=finPriceLines(saved.rates,saved.factors),live=finPriceLines(liveRates,liveFactors);
+  const differs=JSON.stringify(own)!==JSON.stringify(live);
+  const open=['open','draft'].includes(c?.status);
+  return `<div class="card" id="finCyclePrices" style="border-inline-start:4px solid ${differs||!saved.saved?'#D69E2E':'#2F855A'};">
+    <div class="flex-between" style="gap:10px;flex-wrap:wrap;">
+      <div><h3 style="margin:0;">🔄 أسعار الدورة ${esc(finCycleCode(id))}</h3>
+        <div class="subtle">${saved.saved?`محفوظة منذ ${fmtDateTime(saved.captured_at)}. كل حسابات الدورة تستخدم هذه الأسعار، ولا تتأثر بتعديل الأسعار أدناه.`
+          :'لم تُحفظ أسعار لهذه الدورة بعد؛ تُستخدم أسعار المشروع الحالية أدناه حتى تحفظها أو تُغلق الدورة.'}</div></div>
+      ${open&&v11CanManageFinance()&&live.length&&(differs||!saved.saved)?`<button class="btn btn-amber btn-sm" onclick="finApplyCyclePrices(${jsa(id)})">تطبيق أسعار المشروع الحالية على الدورة</button>`:''}
+    </div>
+    ${own.length?`<table style="margin-top:8px;font-size:13px;"><tbody>${own.map(x=>`<tr><td><strong>${esc(slotRoleAr(x.role))}</strong></td><td class="nums">${esc(x.text)}</td></tr>`).join('')}</tbody></table>`:'<div class="subtle" style="margin-top:8px;">لا توجد أسعار محددة.</div>'}
+    ${saved.saved&&differs?`<div class="subtle" style="margin-top:6px;color:#B7791F;">⚠ أسعار المشروع الحالية مختلفة عن أسعار هذه الدورة.${open?'':' الدورة مغلقة، فأسعارها ثابتة.'}</div>`:''}
+  </div>`;
+}
+async function finApplyCyclePrices(id){
+  if(!confirm(`تطبيق أسعار المشروع الحالية على الدورة ${finCycleCode(id)}؟ يُعاد احتساب إنتاجها غير المصروف بالأسعار الجديدة، ولا تتغير الدورات الأخرى.`)) return;
+  try{
+    await callRPC('refresh_cycle_prices_v12',{p_cycle_id:id});
+    showToast('✅ تم تحديث أسعار الدورة','success');
+    await renderProjectFinanceV11Tab(state.activeProjectCache);
+  }catch(e){showToast(e.message,'danger');}
+}
 
 function finStatusRowHtml(proj,key,label,levels,rates,factors,factorRows,canEdit){
   const row=factorRows.find(r=>r.status_key===key);
@@ -23451,6 +23509,9 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
     );
   }
 
+  const cycleId=finCycleIdOf(state.activeProjectCache);
+  if(state.activeProjectCache?.project_mode==='recurring' && !cycleId) return showToast('اختر الدورة أولًا','danger');
+  if(financeQ2F.scope!==String(projectId)+':'+String(cycleId||'')) return showToast('تغيّرت الدورة؛ افتح تبويب التسويات من جديد','danger');
   finSettlementReadInputs();
   const selected=(financeQ2F.rows||[])
     .filter(r=>
@@ -23482,7 +23543,7 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
     if(candidateBatchIds.length){
       const {data:existingBatches,error:batchLookupErr}=await sb
         .from('project_payment_batches_v11')
-        .select('id,batch_no,title,batch_type,status')
+        .select('id,batch_no,title,batch_type,status,cycle_id')
         .in('id',candidateBatchIds)
         .eq('project_id',projectId)
         .eq('batch_type','final_settlement')
@@ -23491,7 +23552,7 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
       if(batchLookupErr) throw batchLookupErr;
 
       const activeIds=new Set(
-        (existingBatches||[]).map(x=>String(x.id))
+        (existingBatches||[]).filter(x=>!cycleId||!x.cycle_id||String(x.cycle_id)===String(cycleId)).map(x=>String(x.id))
       );
 
       const conflicts=(existingLines||[])
@@ -23529,19 +23590,17 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
 
     const batchPayload={
       project_id:projectId,
-      cycle_id:state.activeProjectCache?.project_mode==='recurring'
-        ? (state.activeCycleId||null)
-        : null,
+      cycle_id:cycleId,
       batch_no:nextNo,
       batch_code:
         `${codeBase}-FINAL-${String(nextNo).padStart(3,'0')}`,
-      title:`التسوية النهائية — دفعة ${String(nextNo).padStart(3,'0')}`,
+      title:`التسوية النهائية${cycleId?` — الدورة ${finCycleCode(cycleId)}`:''} — دفعة ${String(nextNo).padStart(3,'0')}`,
       batch_type:'final_settlement',
       payment_scope:'fieldwork',
       default_calc_method:'manual',
       document_mode:'separate',
       batch_date:today,
-      period_from:state.activeProjectCache?.start_date||null,
+      period_from:(cycleId?finCycleInfo(cycleId)?.start_date:state.activeProjectCache?.start_date)||null,
       period_to:today,
       status:'draft',
       total_people:0,
@@ -23613,8 +23672,10 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
             production:finRound(r.production||0),
             advances:finRound(r.advances||0),
             prior_field_payments:finRound(r.prior||0),
-            rewards_penalties:finRound(r.adj||0)
-          }
+            rewards_penalties:finRound(r.adj||0),
+            ...(cycleId?{carried_debt:finRound(r.carry||0)}:{})
+          },
+          ...(cycleId&&(r.carry_cycles||[]).length?{carry_cycles:r.carry_cycles}:{})
         },
 
         full_name_snapshot:r.full_name||'—',
@@ -23623,7 +23684,7 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
         national_id_snapshot:r.national_id||'',
         contract_type_snapshot:r.contract_type,
         role_snapshot:'تسوية نهائية',
-        notes:'الإنتاج الفعلي − تحت الحساب − المصروف السابق ± الإثابات/الجزاءات',
+        notes:'الإنتاج الفعلي − تحت الحساب − المصروف السابق ± الإثابات/الجزاءات'+(cycleId&&r.carry<0?` − مديونية مرحّلة ${finRound(Math.abs(r.carry))} ج.م (${r.carry_cycles.map(c=>c.cycle_code).join('، ')})`:''),
 
         created_by:profile.id,
         updated_by:profile.id,
@@ -23923,15 +23984,100 @@ function financeQ2PaymentCategory(batch){
    − earlier field payments (field / mixed / other / partial or final settlement lines, base part)
    + documented rewards and adjustments − documented penalties (financial ledger)
    Training and transport are not part of the balance; transport can be added on top. */
+/* ===== V12 cycles =====
+   One finance rule for recurring projects: every record belongs to one cycle
+   (get_finance_cycle_map_v12), a cycle is priced by its own saved prices, and
+   only a debt moves to the next cycle. Single projects never enter this code. */
+function finCycleIdOf(proj){ return proj?.project_mode==='recurring'?(state.activeCycleId||null):null; }
+function finCycleInfo(id){ return (state.projectCycles||[]).find(c=>String(c.id)===String(id||''))||null; }
+function finCycleCode(id){ const c=finCycleInfo(id); return c?(c.cycle_code||('دورة '+c.cycle_no)):'—'; }
+async function finCycleMap(projectId){ return (await callRPC('get_finance_cycle_map_v12',{p_project_id:projectId}))||{}; }
+function finInCycle(map,kind,rows,cycleId){
+  const m=map?.[kind]||{};
+  return (rows||[]).filter(x=>String(m[x.id]||'')===String(cycleId));
+}
+async function finPosRes(projectId,cycleId){
+  if(!cycleId) return await sb.from('v_project_financial_position_v11').select('*').eq('project_id',projectId).order('full_name');
+  const data=await callRPC('get_cycle_financial_position_v12',{p_project_id:projectId,p_cycle_id:cycleId});
+  return {data:data||[],error:null};
+}
+async function finPrices(projectId,cycleId){
+  let saved=null;
+  if(cycleId){
+    const r=await sb.from('project_cycle_snapshots').select('role_rates_snapshot,execution_factors_snapshot,captured_at').eq('cycle_id',cycleId).maybeSingle();
+    if(r.error) throw r.error;
+    if(Array.isArray(r.data?.role_rates_snapshot) && r.data.role_rates_snapshot.length) saved=r.data;
+  }
+  const savedFactors=saved && Array.isArray(saved.execution_factors_snapshot) && saved.execution_factors_snapshot.length?saved.execution_factors_snapshot:null;
+  const [ra,fa]=await Promise.all([
+    saved?null:sb.from('project_rates').select('*').eq('project_id',projectId).eq('status','active').order('role'),
+    savedFactors?null:sb.from('execution_status_factors').select('*').eq('project_id',projectId)
+  ]);
+  if(ra?.error) throw ra.error;
+  if(fa?.error) throw fa.error;
+  return {rates:saved?saved.role_rates_snapshot.map(x=>({...x,status:'active'})):(ra.data||[]),
+    factors:savedFactors||fa.data||[],saved:!!saved,captured_at:saved?.captured_at||null};
+}
+async function finRatesRes(projectId,cycleId){ return {data:(await finPrices(projectId,cycleId)).rates,error:null}; }
+async function finFactorsRes(projectId,cycleId){ return {data:(await finPrices(projectId,cycleId)).factors,error:null}; }
+function finCycleNote(proj){
+  const id=finCycleIdOf(proj);
+  if(proj?.project_mode!=='recurring') return '';
+  if(!id) return `<div class="v11-warning">⚠ اختر الدورة من أعلى الصفحة؛ الحسابات المالية للمشروع الدوري تُعرض لكل دورة على حدة.</div>`;
+  return `<div class="v11-note" id="finCycleNote">🔄 الأرقام هنا للدورة <strong class="nums">${esc(finCycleCode(id))}</strong> فقط، وبأسعارها المحفوظة. مديونية الدورة تُرحّل وتُخصم في تبويب «التسويات» للدورة التالية؛ النظرة العامة تعرض الأرصدة قبل هذا الخصم.</div>`;
+}
+
+/* list = [{cycle,rows}] ordered by cycle number, the last one is the shown cycle.
+   A cycle's negative balance moves forward until it is recovered; a positive
+   unpaid balance stays in its own cycle. */
+function finSettlementCarry(list){
+  const carry=new Map(),chain=new Map(),unpaid=new Map(),known=new Map();
+  for(const {cycle,rows} of list.slice(0,-1)){
+    const byId=new Map(rows.map(r=>[String(r.individual_id),r]));
+    for(const id of new Set([...byId.keys(),...carry.keys()])){
+      const r=byId.get(id);
+      if(r) known.set(id,r);
+      const total=finRound(Number(r?.due||0)+Number(carry.get(id)||0));
+      if(total<0){
+        carry.set(id,total);
+        const c=chain.get(id)||[];
+        c.push({cycle_id:cycle.id,cycle_code:cycle.cycle_code||'',production:Number(r?.production||0)});
+        chain.set(id,c);
+      }else{
+        carry.delete(id); chain.delete(id);
+        if(total>0) unpaid.set(id,Number(unpaid.get(id)||0)+total);
+      }
+    }
+  }
+  const last=list[list.length-1];
+  const out=[],seen=new Set();
+  const add=(r,id)=>{
+    const c=Number(carry.get(id)||0);
+    const due=finRound(Number(r.due||0)+c);
+    out.push({...r,own_due:Number(r.due||0),carry:c,carry_cycles:chain.get(id)||[],earlier_unpaid:Number(unpaid.get(id)||0),due,current_net_due:due});
+    seen.add(id);
+  };
+  for(const r of last.rows) add(r,String(r.individual_id));
+  for(const id of carry.keys()){
+    if(seen.has(id)) continue;
+    add({...known.get(id),production:0,advances:0,prior:0,adj:0,recorded:0,forms:{full:0,partial:0,excluded:0},due:0,transport:0},id);
+  }
+  return out;
+}
+
 const FIN_SET_VALID_BATCH=b=>!['draft','cancelled','archived'].includes(b?.status);
 const FIN_SET_PRIOR_TYPES=['fieldwork','mixed','other','partial_settlement','final_settlement'];
 
 async function finSettlementLoad(proj,baseRows){
-  const cycleId=proj.project_mode==='recurring'?(state.activeCycleId||null):null;
-  const [ratesRes,factorsRes,execRows,asgRes,slotsRes,batchRes,advRes,ledgerRes]=await Promise.all([
-    sb.from('project_rates').select('*').eq('project_id',proj.id).eq('status','active'),
-    sb.from('execution_status_factors').select('status_key,factor,is_configured').eq('project_id',proj.id),
-    callRPC('get_field_execution_researcher_report_v11',{p_project_id:proj.id,p_cycle_id:cycleId,p_governorate_id:null}),
+  const cycleId=finCycleIdOf(proj);
+  if(proj.project_mode==='recurring' && !cycleId) throw new Error('اختر الدورة أولًا من أعلى الصفحة');
+  const active=cycleId?finCycleInfo(cycleId):null;
+  const cycles=cycleId?(state.projectCycles||[]).filter(c=>Number(c.cycle_no)<=Number(active.cycle_no))
+    .sort((a,b)=>Number(a.cycle_no)-Number(b.cycle_no)):[null];
+  const [cycleMap,priceList,execList,asgRes,slotsRes,batchRes,advRes,ledgerRes]=await Promise.all([
+    cycleId?finCycleMap(proj.id):null,
+    Promise.all(cycles.map(c=>finPrices(proj.id,c?.id||null))),
+    Promise.all(cycles.map(c=>callRPC('get_field_execution_researcher_report_v11',{p_project_id:proj.id,p_cycle_id:c?.id||null,p_governorate_id:null}))),
     fetchAllPagedV11(o=>sb.from('assignments').select('id,individual_id,slot_id,status',o).eq('project_id',proj.id).order('id')),
     fetchAllPagedV11(o=>sb.from('structure_slots').select('id,parent_slot_id,role,code,governorate_id',o).eq('project_id',proj.id).order('id')),
     sb.from('project_payment_batches_v11').select('id,batch_type,status').eq('project_id',proj.id),
@@ -23941,10 +24087,9 @@ async function finSettlementLoad(proj,baseRows){
       .eq('project_id',proj.id).in('status',['approved','posted','paid'])
       .in('entry_type',['reward','penalty','adjustment','fieldwork']).order('id'))
   ]);
-  for(const r of [ratesRes,factorsRes,asgRes,slotsRes,batchRes,advRes,ledgerRes]) if(r?.error) throw r.error;
+  for(const r of [asgRes,slotsRes,batchRes,advRes,ledgerRes]) if(r?.error) throw r.error;
 
   const batches=(batchRes.data||[]).filter(FIN_SET_VALID_BATCH);
-  const batchMap=new Map(batches.map(b=>[String(b.id),b]));
   const ids=batches.map(b=>b.id);
   let lines=[],sheets=[];
   if(ids.length){
@@ -23959,11 +24104,20 @@ async function finSettlementLoad(proj,baseRows){
     if(sr.error) throw sr.error;
     lines=lr.data||[]; sheets=sr.data||[];
   }
-  return finSettlementCompute({
-    baseRows,rates:ratesRes.data||[],factorRows:factorsRes.data||[],execRows:execRows||[],
-    assignments:asgRes.data||[],slots:slotsRes.data||[],batchMap,lines,sheets,
-    advances:advRes.data||[],ledger:ledgerRes.data||[]
-  });
+  const compute=(c,n)=>{
+    const own=(kind,rows)=>c?finInCycle(cycleMap,kind,rows,c.id):rows;
+    const ownBatches=own('batches',batches);
+    const keep=new Set(ownBatches.map(b=>String(b.id)));
+    return finSettlementCompute({
+      baseRows,rates:priceList[n].rates,factorRows:priceList[n].factors,execRows:execList[n]||[],
+      assignments:asgRes.data||[],slots:slotsRes.data||[],
+      batchMap:new Map(ownBatches.map(b=>[String(b.id),b])),
+      lines:c?lines.filter(l=>keep.has(String(l.batch_id))):lines,sheets,
+      advances:own('advances',advRes.data||[]),ledger:own('ledger',ledgerRes.data||[])
+    });
+  };
+  if(!cycleId) return compute(null,0);
+  return finSettlementSort(finSettlementCarry(cycles.map((c,n)=>({cycle:c,rows:compute(c,n)}))));
 }
 
 function finSettlementCompute(d){
@@ -24042,6 +24196,9 @@ function finSettlementCompute(d){
       transport:0
     });
   }
+  return finSettlementSort(rows);
+}
+function finSettlementSort(rows){
   rows.sort((a,b)=>String(a.governorate_code||'999').localeCompare(String(b.governorate_code||'999'),'en')
     || String(a.structure_code||'').localeCompare(String(b.structure_code||''),'en',{numeric:true})
     || String(a.full_name||'').localeCompare(String(b.full_name||''),'ar'));
@@ -24051,9 +24208,13 @@ function finSettlementCompute(d){
 function renderFinanceQ1Settlements(proj,sets,pos){
   const box=document.getElementById('financeQ1Content');
   if(!box) return;
+  const scope=String(proj.id)+':'+String(finCycleIdOf(proj)||'');
+  if(financeQ2F.scope!==scope){ financeQ2F.scope=scope; financeQ2F.selected.clear(); financeQ2F.rows=[]; }
+  if(proj.project_mode==='recurring') sets=[];
   financeQ2F.sets=sets||[];
   box.innerHTML=`<div class="empty-state"><span class="spinner"></span> جارِ احتساب التسوية من الإنتاج الفعلي...</div>`;
   finSettlementLoad(proj,pos).then(rows=>{
+    if(financeQ2F.scope!==scope) return;
     const keep=new Map((financeQ2F.rows||[]).map(r=>[String(r.individual_id),r.transport||0]));
     const setMap=new Map((sets||[]).map(x=>[String(x.individual_id),x]));
     for(const r of rows){
@@ -24097,6 +24258,9 @@ function finSettlementRender(proj){
   const debts=rows.filter(r=>r.due<0);
   const settled=rows.filter(r=>r.due===0 && !(r.transport>0));
   const canManage=v11CanManageFinance();
+  const cyc=finCycleIdOf(proj);
+  const carryTitle=r=>esc((r.carry_cycles||[]).map(c=>c.cycle_code).join('، '));
+  const unpaidNote=r=>cyc&&r.earlier_unpaid>0?`<div class="subtle" style="color:#B7791F;">له ${v11Money(r.earlier_unpaid)} لم تُصرف في تسوية دورة سابقة</div>`:'';
   const sum=(list,k)=>list.reduce((a,r)=>a+Number(r[k]||0),0);
   const allChecked=payable.length>0 && payable.every(r=>financeQ2F.selected.has(String(r.individual_id)));
   const roleCell=r=>`${esc(r.role?finRoleAr(r.role):'—')}${r.structure_code?`<div class="subtle nums">كود البحث: ${esc(r.structure_code)}</div>`:''}`;
@@ -24110,11 +24274,12 @@ function finSettlementRender(proj){
           صافي التسوية = الإنتاج الفعلي − الدفعات تحت الحساب (أيًا كانت حالتها عدا المسودة والملغاة)
           − مدفوعات الميدان السابقة + الإثابات − الجزاءات الموثقة. التدريب خارج التسوية،
           والانتقالات تُضاف فوق صافي التسوية.
+          ${cyc?`<br><strong>الدورة ${esc(finCycleCode(cyc))}:</strong> يُخصم من المستحق أيضًا «مديونية مرحّلة» من الدورات السابقة إن وُجدت.`:''}
         </div>
       </div>
       ${canManage?`
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-outline btn-sm" onclick="refreshProjectSettlementsQ2F(${jsa(proj.id)})">🔄 تحديث Snapshot</button>
+          ${cyc?'':`<button class="btn btn-outline btn-sm" onclick="refreshProjectSettlementsQ2F(${jsa(proj.id)})">🔄 تحديث Snapshot</button>`}
           <button class="btn btn-primary btn-sm" onclick="financeQ2FCreateFinalSettlementBatch(${jsa(proj.id)})">+ إنشاء دفعة التسوية النهائية</button>
         </div>`:''}
     </div>
@@ -24123,7 +24288,8 @@ function finSettlementRender(proj){
       <div class="kpi-card success"><div class="num nums">${fmtNum(payable.length)}</div><div class="lbl">مستحق لهم تسوية</div></div>
       <div class="kpi-card success"><div class="num nums">${v11Money(sum(payable,'due')+sum(payable,'transport'))}</div><div class="lbl">إجمالي التسويات + الانتقالات</div></div>
       <div class="kpi-card danger"><div class="num nums">${fmtNum(debts.length)}</div><div class="lbl">مديونيات</div></div>
-      <div class="kpi-card danger"><div class="num nums">${v11Money(Math.abs(sum(debts,'due')))}</div><div class="lbl">إجمالي المديونيات</div></div>
+      <div class="kpi-card danger"><div class="num nums">${v11Money(Math.abs(sum(debts,'due')))}</div><div class="lbl">${cyc?'مديونيات تُرحّل للدورة التالية':'إجمالي المديونيات'}</div></div>
+      ${cyc?`<div class="kpi-card"><div class="num nums">${v11Money(Math.abs(sum(payable,'carry')))}</div><div class="lbl">مديونية سابقة خُصمت من المستحقين</div></div>`:''}
     </div>
 
     ${canManage?`
@@ -24144,7 +24310,7 @@ function finSettlementRender(proj){
           <th>${canManage?`<input type="checkbox" ${allChecked?'checked':''} onchange="financeQ2FToggleAll(this.checked)">`:''}</th>
           <th>المحافظة</th><th>الاسم</th><th>الوظيفة بالبحث</th><th>التعاقد</th>
           <th>الإنتاج الفعلي</th><th>تحت الحساب</th><th>مدفوعات ميدان سابقة</th><th>إثابات/جزاءات</th>
-          <th>صافي التسوية</th><th>انتقالات</th><th>الإجمالي</th><th>Snapshot</th>
+          ${cyc?'<th>مديونية مرحّلة</th>':''}<th>صافي التسوية</th><th>انتقالات</th><th>الإجمالي</th>${cyc?'':'<th>Snapshot</th>'}
         </tr></thead>
         <tbody>
           ${payable.map(r=>{
@@ -24153,22 +24319,23 @@ function finSettlementRender(proj){
               <td>${canManage?`<input type="checkbox" ${financeQ2F.selected.has(String(r.individual_id))?'checked':''}
                 onchange="financeQ2FToggle(${jsa(r.individual_id)},this.checked)">`:''}</td>
               <td>${esc(r.governorate_name||'—')}</td>
-              <td><strong>${esc(r.full_name)}</strong></td>
+              <td><strong>${esc(r.full_name)}</strong>${unpaidNote(r)}</td>
               <td>${roleCell(r)}</td>
               <td>${v11ContractLabel(r.contract_type)}${finWorkerIdLine(r)}</td>
               <td class="nums" title="${formsTitle(r)}">${v11Money(r.production)}</td>
               <td class="nums">${v11Money(r.advances)}</td>
               <td class="nums">${v11Money(r.prior)}</td>
               <td class="nums ${r.adj<0?'money-negative':''}">${v11Money(r.adj)}</td>
+              ${cyc?`<td class="nums ${r.carry<0?'money-negative':''}" title="${carryTitle(r)}">${v11Money(r.carry)}${r.carry<0?`<div class="subtle nums">${carryTitle(r)}</div>`:''}</td>`:''}
               <td class="nums money-positive"><strong>${v11Money(Math.max(0,r.due))}</strong></td>
               <td>${canManage?`<input id="q2f_transport_${r.individual_id}" type="number" class="input" min="0" step="1"
                     value="${r.transport||''}" placeholder="0" style="width:85px;"
                     onchange="finSettlementReadInputs();finSettlementRender(state.activeProjectCache)">`:v11Money(r.transport)}</td>
               <td class="nums"><strong>${v11Money(Math.max(0,r.due)+Number(r.transport||0))}</strong></td>
-              <td>${st?`<span class="badge ${financeQ2FStatusClass(st.status)}">${financeQ2FStatusAr(st.status)}</span>
+              ${cyc?'':`<td>${st?`<span class="badge ${financeQ2FStatusClass(st.status)}">${financeQ2FStatusAr(st.status)}</span>
                 ${canManage&&st.status==='draft'?`<button class="link-btn" onclick="financeQ2FSetSettlementStatus(${jsa(st.id)},'reviewed')">مراجعة</button>`:''}
                 ${canManage&&st.status==='reviewed'?`<button class="link-btn" onclick="financeQ2FSetSettlementStatus(${jsa(st.id)},'approved')">اعتماد</button>`:''}`
-                :'<span class="badge badge-muted">—</span>'}</td>
+                :'<span class="badge badge-muted">—</span>'}</td>`}
             </tr>`;
           }).join('')||'<tr><td colspan="13">لا يوجد مستحقون للتسوية.</td></tr>'}
         </tbody>
@@ -24179,17 +24346,18 @@ function finSettlementRender(proj){
       <div class="card" style="padding:0;overflow:hidden;">
         <div style="padding:12px 16px;">
           <h3 style="margin:0;color:var(--danger);">🔴 مديونيات (${fmtNum(debts.length)})</h3>
-          <div class="subtle">الدفعات تحت الحساب والمدفوعات السابقة أكبر من الإنتاج الفعلي. لا تدخل كشف التسوية وتحتاج متابعة.</div>
+          <div class="subtle">الدفعات تحت الحساب والمدفوعات السابقة أكبر من الإنتاج الفعلي. ${cyc?'تُرحّل تلقائيًا وتُخصم من مستحقات الدورة التالية، فلا تُحصَّل نقدًا أيضًا.':'لا تدخل كشف التسوية وتحتاج متابعة.'}</div>
         </div>
         <div class="table-wrap"><table>
           <thead><tr><th>المحافظة</th><th>الاسم</th><th>الوظيفة بالبحث</th><th>التعاقد</th>
-            <th>الإنتاج الفعلي</th><th>تحت الحساب</th><th>مدفوعات ميدان سابقة</th><th>إثابات/جزاءات</th><th>المديونية</th></tr></thead>
+            <th>الإنتاج الفعلي</th><th>تحت الحساب</th><th>مدفوعات ميدان سابقة</th><th>إثابات/جزاءات</th>${cyc?'<th>مديونية مرحّلة</th>':''}<th>المديونية</th></tr></thead>
           <tbody>${debts.map(r=>`<tr>
-            <td>${esc(r.governorate_name||'—')}</td><td><strong>${esc(r.full_name)}</strong></td>
+            <td>${esc(r.governorate_name||'—')}</td><td><strong>${esc(r.full_name)}</strong>${unpaidNote(r)}</td>
             <td>${roleCell(r)}</td><td>${v11ContractLabel(r.contract_type)}${finWorkerIdLine(r)}</td>
             <td class="nums" title="${formsTitle(r)}">${v11Money(r.production)}</td>
             <td class="nums">${v11Money(r.advances)}</td><td class="nums">${v11Money(r.prior)}</td>
             <td class="nums ${r.adj<0?'money-negative':''}">${v11Money(r.adj)}</td>
+            ${cyc?`<td class="nums" title="${carryTitle(r)}">${v11Money(r.carry)}</td>`:''}
             <td class="nums money-negative"><strong>${v11Money(Math.abs(r.due))}</strong></td>
           </tr>`).join('')}</tbody>
         </table></div>
@@ -24452,6 +24620,7 @@ function openEditPaymentBatchQ1(batchId){
 }
 
 async function createPaymentBatchQ1(projectId){
+  if(state.activeProjectCache?.project_mode==='recurring' && !state.activeCycleId) return showToast('اختر الدورة أولًا؛ كل دفعة تتبع دورة واحدة','danger');
   const v=financeQ1BatchFormValues();
 
   if(!v.title){
@@ -25274,10 +25443,20 @@ function financeQ2D2DocPrefix(employeeType){
    financial ledger is posted as a fieldwork entitlement, so the ledger, the
    settlement and every other screen agree. No payment is made by this step. */
 async function finPostSettlementProduction(batch,lines){
-  const rows=(lines||[]).filter(l=>l.line_kind==='settlement' && Number(l.metadata?.production_amount||0)>0);
+  const cyc=batch.cycle_id||null;
+  const rows=[];
+  for(const l of lines||[]){
+    if(l.line_kind!=='settlement') continue;
+    if(Number(l.metadata?.production_amount||0)>0) rows.push({l,cycle:cyc,amount:Number(l.metadata.production_amount),key:`payment-batch-line:${l.id}:production`});
+    if(cyc) for(const c of l.metadata?.carry_cycles||[]){
+      if(Number(c.production||0)>0) rows.push({l,cycle:c.cycle_id,amount:Number(c.production),key:`payment-batch-line:${l.id}:production:${c.cycle_id}`});
+    }
+  }
   if(!rows.length) return [];
-  const ids=[...new Set(rows.map(l=>l.individual_id))];
-  const ownKeys=new Set(rows.map(l=>`payment-batch-line:${l.id}:production`));
+  const map=cyc?await finCycleMap(batch.project_id):null;
+  const bucket=(id,cycle)=>String(id)+'|'+String(cycle||'');
+  const ids=[...new Set(rows.map(x=>x.l.individual_id))];
+  const ownKeys=new Set(rows.map(x=>x.key));
   const res=await fetchAllPagedV11(o=>sb.from('financial_ledger')
     .select('id,individual_id,amount,source_key',o).eq('project_id',batch.project_id)
     .eq('entry_type','fieldwork').in('status',['approved','posted','paid'])
@@ -25286,13 +25465,14 @@ async function finPostSettlementProduction(batch,lines){
   const recorded=new Map();
   for(const e of res.data||[]){
     if(ownKeys.has(e.source_key)) continue;
-    const k=String(e.individual_id);
+    const k=bucket(e.individual_id,cyc?map?.ledger?.[e.id]:null);
     recorded.set(k,Number(recorded.get(k)||0)+Number(e.amount||0));
   }
   const now=new Date().toISOString();
   const payload=[];
-  for(const l of rows){
-    const diff=finRound(Number(l.metadata.production_amount)-Number(recorded.get(String(l.individual_id))||0));
+  for(const x of rows){
+    const l=x.l;
+    const diff=finRound(x.amount-Number(recorded.get(bucket(l.individual_id,x.cycle))||0));
     if(diff<=0) continue;
     payload.push({
       project_id:batch.project_id,
@@ -25301,11 +25481,12 @@ async function finPostSettlementProduction(batch,lines){
       entry_type:'fieldwork',
       source_type:'payment_batch_line',
       source_id:l.id,
-      source_key:`payment-batch-line:${l.id}:production`,
+      source_key:x.key,
+      ...(x.cycle?{cycle_id:x.cycle}:{}),
       quantity:1,rate:diff,factor:1,amount:diff,
       period_from:batch.period_from||batch.batch_date||null,
       period_to:batch.period_to||batch.batch_date||null,
-      description:`ترحيل الإنتاج المنفذ — ${batch.title}`,
+      description:`ترحيل الإنتاج المنفذ${x.cycle&&x.cycle!==cyc?` للدورة ${finCycleCode(x.cycle)}`:''} — ${batch.title}`,
       status:'approved',
       created_by:profile.id,approved_by:profile.id,approved_at:now,updated_at:now
     });
@@ -25593,6 +25774,7 @@ async function financeQ2D2PostLedger(batch,lines,opts={}){
   const now=new Date().toISOString();
   const common=line=>({
     project_id:batch.project_id,
+    ...(batch.cycle_id?{cycle_id:batch.cycle_id}:{}),
     individual_id:line.individual_id,
     assignment_id:line.assignment_id||null,
     source_type:line.line_kind==='admin'?'payment_batch_admin_line':'payment_batch_line',
@@ -26692,13 +26874,13 @@ async function financeReportJLoad(projectId){
   const proj=state.activeProjectCache||{};
   const cycleId=proj.project_mode==='recurring'?(state.activeCycleId||null):null;
 
-  const [
+  let [
     pos,assignments,slots,govs,execution,factorRows,ledger,batches,
     payments,advances,rewards,transport,quality,settlements,
     trainingEvents,documents,batchHistory,rates
   ]=await Promise.all([
     financeReportJSafe('financial position',
-      sb.from('v_project_financial_position_v11').select('*').eq('project_id',projectId)),
+      finPosRes(projectId,cycleId)),
     financeReportJSafe('assignments',
       sb.from('assignments').select('*').eq('project_id',projectId)),
     financeReportJSafe('structure slots',
@@ -26709,7 +26891,7 @@ async function financeReportJLoad(projectId){
       p_project_id:projectId,p_cycle_id:cycleId,p_governorate_id:null
     }).catch(()=>[]),
     financeReportJSafe('execution factors',
-      sb.from('execution_status_factors').select('*').eq('project_id',projectId)),
+      finFactorsRes(projectId,cycleId)),
     financeReportJSafe('ledger',
       sb.from('financial_ledger').select('*').eq('project_id',projectId)),
     financeReportJSafe('batches',
@@ -26733,8 +26915,19 @@ async function financeReportJLoad(projectId){
     financeReportJSafe('batch history',
       sb.from('project_payment_batch_history_v11').select('*').eq('project_id',projectId).order('created_at')),
     financeReportJSafe('project rates',
-      sb.from('project_rates').select('*').eq('project_id',projectId).eq('status','active'))
+      finRatesRes(projectId,cycleId))
   ]);
+
+  if(cycleId){
+    const map=await finCycleMap(projectId);
+    const own=(kind,rows)=>finInCycle(map,kind,rows,cycleId);
+    ledger=own('ledger',ledger); batches=own('batches',batches); payments=own('payments',payments);
+    advances=own('advances',advances); rewards=own('rewards',rewards); transport=own('transport',transport);
+    quality=own('quality',quality); trainingEvents=own('events',trainingEvents); documents=own('documents',documents);
+    settlements=[];   // the settlements register is per project, not per cycle
+    const keep=new Set(batches.map(b=>String(b.id)));
+    batchHistory=batchHistory.filter(h=>keep.has(String(h.batch_id)));
+  }
 
   const eventIds=trainingEvents.map(x=>x.id).filter(Boolean);
   const docIds=documents.map(x=>x.id).filter(Boolean);
@@ -27891,7 +28084,7 @@ async function exportComprehensiveFinancialReportV11(projectId){
       financeAuditKExcelRows(integrityRows)
     );
 
-    const fileCode=String(d.proj?.code||'PROJECT').replace(/[\\/:*?"<>|]/g,'-');
+    const fileCode=(String(d.proj?.code||'PROJECT')+(finCycleIdOf(d.proj)?'_'+finCycleCode(finCycleIdOf(d.proj)):'')).replace(/[\\/:*?"<>|]/g,'-');
     XLSX.writeFile(wb,`الموقف_المالي_التفصيلي_${fileCode}.xlsx`);
     showToast('✅ تم إعداد التقرير المالي التفصيلي الشامل','success');
 
@@ -27905,21 +28098,23 @@ async function renderProjectReportsV11Tab(proj){
   if(c1202Restricted())return await c1202RenderExecutionOnlyReport(proj);
   const body=document.getElementById('projectBody');
   try{
+    const cycleId=finCycleIdOf(proj),cycleMap=cycleId?await finCycleMap(proj.id):null;
+    const own=(kind,rows)=>cycleId?finInCycle(cycleMap,kind,rows,cycleId):rows;
     const [exR,qR,posR,trR,factorR,batchR,ratesR]=await Promise.all([
       c1224ExecutionCounts(proj),
-      sb.from('quality_incidents').select('status,severity,calculated_penalty').eq('project_id',proj.id),
+      sb.from('quality_incidents').select('id,status,severity,calculated_penalty').eq('project_id',proj.id),
       ['admin','project_manager','region','followup'].includes(profile?.role)
-        ?sb.from('v_project_financial_position_v11').select('*').eq('project_id',proj.id)
+        ?finPosRes(proj.id,cycleId)
         :Promise.resolve({data:[]}),
       sb.from('training_events').select('id,status,title').eq('project_id',proj.id),
-      sb.from('execution_status_factors').select('status_key,factor,is_configured').eq('project_id',proj.id),
+      finFactorsRes(proj.id,cycleId),
       sb.from('project_payment_batches_v11').select('id,status,total_amount').eq('project_id',proj.id),
-      sb.from('project_rates').select('role,rate_type,amount,unit_type,status').eq('project_id',proj.id).eq('status','active')
+      finRatesRes(proj.id,cycleId)
     ]);
 
-    const ex=exR,q=qR.data||[],pos=posR.data||[],tr=trR.data||[];
+    const ex=exR,q=own('quality',qR.data||[]),pos=posR.data||[],tr=own('events',trR.data||[]);
     const reportRates=ratesR?.error?[]:(ratesR?.data||[]);
-    const factorRows=factorR.data||[],batches=batchR.data||[];
+    const factorRows=factorR.data||[],batches=own('batches',batchR.data||[]);
     const due=pos.reduce((a,x)=>a+Number(x.net_due||0),0);
     const ent=pos.reduce((a,x)=>a+Number(x.entitlement_total||0),0);
     const adv=pos.reduce((a,x)=>a+Number(x.advances_total||0),0);
@@ -28054,8 +28249,8 @@ async function renderProjectReportsV11Tab(proj){
 
 async function exportFinancialPositionV11(projectId){
   if(!c1202CanFinance())return c1202Deny('تصدير الموقف المالي');
-  const {data,error}=await sb.from('v_project_financial_position_v11')
-    .select('*').eq('project_id',projectId).order('full_name');
+  const cycleId=finCycleIdOf(state.activeProjectCache);
+  const {data,error}=await finPosRes(projectId,cycleId);
   if(error)return showToast(error.message,'danger');
   exportToExcel([{name:'الموقف المالي',rows:(data||[]).map(r=>({
     'الاسم':r.full_name,
@@ -28066,7 +28261,7 @@ async function exportFinancialPositionV11(projectId){
     'تحت الحساب':r.advances_total,
     'مدفوعات':r.payments_total,
     'صافي التسوية':r.net_due
-  }))}],`الموقف_المالي_${state.activeProjectCache?.code||''}.xlsx`);
+  }))}],`الموقف_المالي_${state.activeProjectCache?.code||''}${cycleId?'_'+finCycleCode(cycleId):''}.xlsx`);
 }
 
 async function renderProjectLogV11Tab(proj){
@@ -28100,10 +28295,24 @@ const frameV11 = {
     centerCode: '',
     velCode: '',
     areaCode: '',
+    areaType: '',
+    cycleNo: '',
+    sixthNo: '',
     assignmentState: 'all',
     search: ''
-  }
+  },
+  filterProjectId: null,
+  facets: null,
+  facetSeq: 0
 };
+
+/* V12: السدس */
+const FRAME_SIXTHS_V12={1:'الأول',2:'الثاني',3:'الثالث',4:'الرابع',5:'الخامس',6:'السادس'};
+function frameSixthLabelV12(v){ return v?`السدس ${FRAME_SIXTHS_V12[Number(v)]||v}`:'بدون سدس'; }
+function frameAreaTypeArV12(v){ return v==='urban'?'حضر':v==='rural'?'ريف':''; }
+function frameDigitsV12(v){
+  return String(v??'').trim().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/^(\d+)\.0+$/,'$1');
+}
 
 function frameCycleIdV11(proj){
   return proj?.project_mode === 'recurring' ? (state.activeCycleId || null) : null;
@@ -28202,7 +28411,12 @@ function mapFrameExcelRowV11(row){
     notes: frameExcelPickV11(row,['ملاحظات','notes']),
     area_type: frameExcelPickV11(row,[
       'حضر / ريف','حضر/ريف','حضر او ريف','حضر أو ريف','الحضر والريف','area_type'
-    ])
+    ]),
+    link_code: frameExcelPickV11(row,['كود الربط','كود الربط ','link_code']),
+    frame_cycle_no: frameDigitsV12(frameExcelPickV11(row,[
+      'رقم الدورة','رقم الدوره','الدورة','الدوره','frame_cycle_no'
+    ])),
+    sixth_no: frameDigitsV12(frameExcelPickV11(row,['رقم السدس','السدس','sixth_no']))
   };
 }
 
@@ -28220,7 +28434,10 @@ function frameFilterParamsV11(proj, offset=0, limit=frameV11.limit){
     p_assignment_state: f.assignmentState || 'all',
     p_search: f.search || null,
     p_offset: offset,
-    p_limit: limit
+    p_limit: limit,
+    p_area_type: f.areaType || null,
+    p_cycle_no: f.cycleNo ? Number(f.cycleNo) : null,
+    p_sixth_no: f.sixthNo ? Number(f.sixthNo) : null
   };
 }
 
@@ -28236,6 +28453,12 @@ function readFrameFiltersV11(){
   if(center) frameV11.filters.centerCode = center.value.trim();
   if(vel) frameV11.filters.velCode = vel.value.trim();
   if(area) frameV11.filters.areaCode = area.value.trim();
+  const areaType = document.getElementById('fr_area_type');
+  const cycleNo = document.getElementById('fr_cycle_no');
+  const sixthNo = document.getElementById('fr_sixth_no');
+  if(areaType) frameV11.filters.areaType = areaType.value;
+  if(cycleNo) frameV11.filters.cycleNo = cycleNo.value;
+  if(sixthNo) frameV11.filters.sixthNo = sixthNo.value;
   if(ast) frameV11.filters.assignmentState = ast.value;
   if(search) frameV11.filters.search = search.value.trim();
 }
@@ -28454,6 +28677,12 @@ async function renderProjectUnitsTab(proj){
       }).catch(()=>false)
     ]);
 
+    if(frameV11.filterProjectId!==proj.id){
+      /* الفلاتر تخص المشروع المفتوح؛ لا تنتقل لمشروع آخر */
+      if(frameV11.filterProjectId!==null) frameV11.filters=frameEmptyFiltersV12();
+      frameV11.filterProjectId=proj.id;
+      frameV11.facets=null;
+    }
     frameV11.canManageImport = !!canManage;
     frameV11.canAssign =
       !!canManage || ['admin','project_manager','region','office'].includes(profile?.role);
@@ -28520,7 +28749,7 @@ async function renderProjectUnitsTab(proj){
 
       ${c1202Restricted()?'<div class="subtle" id="c12027FrameNote" style="margin:8px 0 15px">جار احتساب المؤشرات من وحدات الإطار في المحافظة المختارة…</div>':''}
       <div class="card">
-        <div class="grid cols-3">
+        <div class="grid cols-4" id="frameFiltersV12">
           <div class="field">
             <label>المحافظة</label>
             <select id="fr_gov" class="input" onchange="frameGovChangedV11()">
@@ -28533,39 +28762,63 @@ async function renderProjectUnitsTab(proj){
             </select>
           </div>
           <div class="field">
-            <label>كود القسم/المركز</label>
-            <select id="fr_center" class="input nums" onchange="reloadFrameV11(true)" ${frameV11.filters.governorateId?'':'disabled'}>
-              <option value="">${frameV11.filters.governorateId?'جارِ تحميل الأقسام/المراكز…':'اختر المحافظة أولًا'}</option>
-              ${frameV11.filters.centerCode?`<option value="${esc(frameV11.filters.centerCode)}" selected>${esc(frameV11.filters.centerCode)}</option>`:''}
+            <label>القسم / المركز</label>
+            <select id="fr_center" class="input nums" onchange="frameFacetChangedV12('center')" disabled>
+              ${frameCurrentOptionV12(frameV11.filters.centerCode)}
             </select>
           </div>
           <div class="field">
-            <label>كود الشياخة/القرية</label>
-            <input id="fr_vel" class="input nums"
-                   maxlength="6"
-                   value="${esc(frameV11.filters.velCode)}"
-                   placeholder="6 خانات">
+            <label>الشياخة / القرية</label>
+            <select id="fr_vel" class="input nums" onchange="frameFacetChangedV12('vel')" disabled>
+              ${frameCurrentOptionV12(frameV11.filters.velCode)}
+            </select>
           </div>
-          <div class="field">
+          <div class="field" id="fw_area">
             <label>منطقة المعاون</label>
-            <input id="fr_area" class="input nums"
-                   maxlength="9"
-                   value="${esc(frameV11.filters.areaCode)}"
-                   placeholder="9 خانات">
+            <select id="fr_area" class="input nums" onchange="frameFacetChangedV12('area')" disabled>
+              ${frameCurrentOptionV12(frameV11.filters.areaCode)}
+            </select>
+          </div>
+          ${proj.project_mode==='recurring'?`
+          <div class="field">
+            <label>رقم الدورة</label>
+            <select id="fr_cycle_pick" class="input" onchange="selectProjectCycleRC1E(this.value)">
+              ${(state.projectCycles||[]).map(cy=>`<option value="${esc(cy.id)}" ${cy.id===state.activeCycleId?'selected':''}>${esc(cy.cycle_no)} — ${esc(cy.title||cy.cycle_code)}</option>`).join('')}
+            </select>
+          </div>`:`
+          <div class="field" id="fw_cycle_no">
+            <label>رقم الدورة</label>
+            <select id="fr_cycle_no" class="input" onchange="frameFacetChangedV12('cycle')">
+              ${frameCurrentOptionV12(frameV11.filters.cycleNo)}
+            </select>
+          </div>`}
+          <div class="field" id="fw_sixth_no">
+            <label>رقم السدس</label>
+            <select id="fr_sixth_no" class="input" onchange="frameFacetChangedV12('sixth')">
+              ${frameCurrentOptionV12(frameV11.filters.sixthNo)}
+            </select>
+          </div>
+          <div class="field" id="fw_area_type">
+            <label>حضر / ريف</label>
+            <select id="fr_area_type" class="input" onchange="frameFacetChangedV12('area_type')">
+              ${frameCurrentOptionV12(frameV11.filters.areaType)}
+            </select>
           </div>
           <div class="field">
             <label>حالة الإسناد</label>
-            <select id="fr_assignment_state" class="input">
+            <select id="fr_assignment_state" class="input" onchange="frameFacetChangedV12('state')">
               <option value="all" ${frameV11.filters.assignmentState==='all'?'selected':''}>الكل</option>
               <option value="unassigned" ${frameV11.filters.assignmentState==='unassigned'?'selected':''}>غير مسند</option>
               <option value="assigned" ${frameV11.filters.assignmentState==='assigned'?'selected':''}>مسند</option>
             </select>
           </div>
-          <div class="field">
-            <label>بحث</label>
+        </div>
+        <div>
+          <div class="field" style="margin-top:4px;">
+            <label>بحث نصي</label>
             <input id="fr_search" class="input"
                    value="${esc(frameV11.filters.search)}"
-                   placeholder="مسلسل / اسم / عنوان / كود تعدادي">
+                   placeholder="مسلسل / اسم / عنوان / كود تعدادي / كود الربط">
           </div>
         </div>
 
@@ -28602,7 +28855,7 @@ async function renderProjectUnitsTab(proj){
     if(c1202Restricted() && scopedFrameGov && c1202AllowGov(scopedFrameGov))
       c12027ShowFrameCounters(proj,scopedFrameGov);
     c1216FillFrameExecution(proj,scopedFrameGov);
-    populateFrameCentersV11();
+    loadFrameFacetsV12();
     await loadFramePageV11(proj);
   }catch(err){
     showError('projectBody',err.message);
@@ -28610,75 +28863,82 @@ async function renderProjectUnitsTab(proj){
 }
 
 
-/* C1.22.1: section/center filter is a dropdown fed by the selected governorate (like the governorate filter) */
-const frameCentersCacheV11 = {};
-
-async function loadFrameCentersV11(govId){
-  if(frameCentersCacheV11[govId]) return frameCentersCacheV11[govId];
-  const { data, error } = await fetchAllPagedV11(
-    (o)=>sb.from('districts').select('*',o).eq('governorate_id', govId).order('id')
-  );
-  if(error) throw error;
-  const pick=(r,keys)=>{
-    for(const k of keys){ if(r[k]!=null && String(r[k]).trim()!=='') return String(r[k]).trim(); }
-    return '';
-  };
-  const map=new Map();
-  (data||[]).forEach(r=>{
-    let code=frameNormalizeSmallCodeV11(pick(r,['center_code','centerCode']),4);
-    if(!code){
-      const v=pick(r,['vel_code','velCode']);
-      if(/^\d{6}/.test(v)) code=v.slice(0,4);
-    }
-    if(!code) return;
-    const name=pick(r,['center','center_name']);
-    if(!map.has(code) || (!map.get(code) && name)) map.set(code,name);
-  });
-  const list=[...map].sort((a,b)=>a[0].localeCompare(b[0])).map(([code,name])=>({code,name}));
-  if(list.length) frameCentersCacheV11[govId]=list;
-  return list;
+/* V12: كل فلاتر الإطار قوائم من بيانات الإطار نفسه (وليس الدليل)، ومعها عدد السجلات.
+   الفلتر الذي لا توجد له بيانات في المشروع/الدورة يظهر مقفولًا مع السبب. */
+function frameEmptyFiltersV12(){
+  return {governorateId:'',centerCode:'',velCode:'',areaCode:'',areaType:'',
+    cycleNo:'',sixthNo:'',assignmentState:'all',search:''};
 }
-
-async function populateFrameCentersV11(){
-  const sel=document.getElementById('fr_center');
-  if(!sel || sel.tagName!=='SELECT') return;
-  const govEl=document.getElementById('fr_gov');
-  const gov=govEl ? govEl.value : '';
-  const cur=frameV11.filters.centerCode || '';
-  if(!gov){
-    sel.innerHTML='<option value="">اختر المحافظة أولًا</option>';
+function frameCurrentOptionV12(v){
+  /* يحافظ على القيمة المختارة حتى تصل القائمة من الخادم */
+  return v?`<option value="${esc(v)}" selected>${esc(v)}</option>`:'<option value="">…</option>';
+}
+function frameFillSelectV12(id,list,current,allLabel,label,lockedLabel){
+  const sel=document.getElementById(id);
+  if(!sel) return;
+  if(lockedLabel){
+    sel.innerHTML=`<option value="">${esc(lockedLabel)}</option>`;
     sel.disabled=true;
     return;
   }
-  sel.disabled=true;
-  let list=null;
-  try{ list=await loadFrameCentersV11(gov); }catch(err){ console.warn('Frame centers unavailable:',err); }
-  const now=document.getElementById('fr_center');
-  if(!now || document.getElementById('fr_gov')?.value!==gov) return;
-  if(!list || !list.length){
-    /* directory unavailable: keep the screen usable with a plain code field */
-    now.outerHTML='<input id="fr_center" class="input nums" maxlength="4" value="'+esc(cur)+'" placeholder="مثال 0133">';
+  const rows=(list||[]).map(x=>`<option value="${esc(x.code)}">${esc(label(x))} (${fmtNum(x.n)})</option>`);
+  if(current && !(list||[]).some(x=>String(x.code)===String(current)))
+    rows.push(`<option value="${esc(current)}">${esc(label({code:current}))} (${fmtNum(0)})</option>`);
+  sel.innerHTML=`<option value="">${esc(allLabel)}</option>`+rows.join('');
+  sel.value=current||'';
+  sel.disabled=false;
+}
+async function loadFrameFacetsV12(){
+  const proj=state.activeProjectCache;
+  if(!proj) return;
+  const f=frameV11.filters, seq=++frameV11.facetSeq;
+  if(c1202Restricted() && !c1202AllowGov(f.governorateId)) return;
+  const p=frameFilterParamsV11(proj);
+  let data=null;
+  try{
+    data=await callRPC('get_frame_facets_v12',{
+      p_project_id:p.p_project_id,p_cycle_id:p.p_cycle_id,p_governorate_id:p.p_governorate_id,
+      p_center_code:p.p_center_code,p_vel_code:p.p_vel_code,p_enumerator_area_code:p.p_enumerator_area_code,
+      p_assignment_state:p.p_assignment_state,p_area_type:p.p_area_type,
+      p_cycle_no:p.p_cycle_no,p_sixth_no:p.p_sixth_no
+    });
+  }catch(err){
+    if(seq===frameV11.facetSeq) showToast('تعذر تحميل قوائم الفلاتر: '+err.message,'danger');
     return;
   }
-  const opts=['<option value="">كل الأقسام/المراكز</option>'].concat(
-    list.map(c=>`<option value="${esc(c.code)}">${esc(c.code)}${c.name?' — '+esc(c.name):''}</option>`)
-  );
-  if(cur && !list.some(c=>c.code===cur)) opts.push(`<option value="${esc(cur)}">${esc(cur)}</option>`);
-  now.innerHTML=opts.join('');
-  now.value=cur;
-  now.disabled=false;
+  /* تجاهل أي رد قديم وصل بعد تغيير الفلاتر أو الخروج من الشاشة */
+  if(seq!==frameV11.facetSeq || state.activeProjectId!==proj.id || !document.getElementById('fr_center')) return;
+  frameV11.facets=data||{};
+  const has=data?.has||{};
+  const named=x=>x.name?`${x.code} — ${x.name}`:String(x.code);
+  frameFillSelectV12('fr_center',data?.centers,f.centerCode,'كل الأقسام/المراكز',named,
+    f.governorateId?'':'اختر المحافظة أولًا');
+  frameFillSelectV12('fr_vel',data?.vels,f.velCode,'كل الشياخات/القرى',named,
+    f.centerCode?'':'اختر القسم/المركز أولًا');
+  frameFillSelectV12('fr_area',data?.areas,f.areaCode,'كل مناطق المعاونين',x=>String(x.code),
+    !(has.area||f.areaCode)?'لا توجد بيانات في الإطار':f.velCode?'':'اختر الشياخة/القرية أولًا');
+  frameFillSelectV12('fr_area_type',data?.area_types,f.areaType,'الكل',x=>frameAreaTypeArV12(x.code),
+    has.area_type||f.areaType?'':'لا توجد بيانات في الإطار');
+  frameFillSelectV12('fr_cycle_no',data?.cycles,f.cycleNo,'كل الدورات',x=>`الدورة ${x.code}`,
+    has.cycle||f.cycleNo?'':'لا توجد بيانات في الإطار');
+  frameFillSelectV12('fr_sixth_no',data?.sixths,f.sixthNo,'كل الأسداس',x=>frameSixthLabelV12(x.code),
+    has.sixth||f.sixthNo?'':'لا توجد بيانات في الإطار');
 }
 
-function frameGovChangedV11(){
-  frameV11.filters.centerCode='';
-  const sel=document.getElementById('fr_center');
-  if(sel){
-    if(sel.tagName==='SELECT') sel.innerHTML='<option value="">جارِ تحميل الأقسام/المراكز…</option>';
-    sel.value='';
+function frameClearSelectsV12(ids){
+  for(const id of ids){
+    const el=document.getElementById(id);
+    if(el){ el.innerHTML='<option value="">جارِ التحميل…</option>'; el.value=''; }
   }
-  populateFrameCentersV11();
+}
+/* اختيار مستوى أعلى يمسح المستويات التابعة له */
+function frameFacetChangedV12(kind){
+  if(kind==='gov') frameClearSelectsV12(['fr_center','fr_vel','fr_area']);
+  if(kind==='center') frameClearSelectsV12(['fr_vel','fr_area']);
+  if(kind==='vel') frameClearSelectsV12(['fr_area']);
   reloadFrameV11(true);
 }
+function frameGovChangedV11(){ frameFacetChangedV12('gov'); }
 
 /* C12.16: the frame's "in progress" and "fully completed" cards come from the
    actual form execution status (same source as the dashboard and execution
@@ -28716,18 +28976,12 @@ async function reloadFrameV11(resetPage=false){
       c1216FillFrameExecution(proj,govId);
     }
   }
+  loadFrameFacetsV12();
   await loadFramePageV11(proj);
 }
 
 async function clearFrameFiltersV11(){
-  frameV11.filters = {
-    governorateId:'',
-    centerCode:'',
-    velCode:'',
-    areaCode:'',
-    assignmentState:'all',
-    search:''
-  };
+  frameV11.filters = frameEmptyFiltersV12();
   frameV11.offset = 0;
   resetFrameSelectionV11();
   await renderProjectUnitsTab(state.activeProjectCache);
@@ -28749,7 +29003,7 @@ async function loadFramePageV11(proj){
 
   try{
     const rows = await callRPC(
-      'get_project_frame_v11',
+      'get_project_frame_v12',
       frameFilterParamsV11(proj,frameV11.offset,frameV11.limit)
     );
 
@@ -28773,6 +29027,10 @@ function renderFrameTableV11(){
   const to = Math.min(frameV11.offset + rows.length,frameV11.total);
   const hasPrev = frameV11.offset > 0;
   const hasNext = frameV11.offset + frameV11.limit < frameV11.total;
+  const showLink = rows.some(r=>r.link_code);
+  const showCycle = rows.some(r=>r.frame_cycle_no);
+  const showSixth = rows.some(r=>r.sixth_no);
+  const showAreaType = rows.some(r=>r.area_type);
 
   if(rows.length===0){
     box.innerHTML = `
@@ -28807,6 +29065,10 @@ function renderFrameTableV11(){
               <th>القسم/المركز</th>
               <th>الشياخة/القرية</th>
               <th>منطقة المعاون</th>
+              ${showAreaType?'<th>حضر / ريف</th>':''}
+              ${showCycle?'<th>الدورة</th>':''}
+              ${showSixth?'<th>السدس</th>':''}
+              ${showLink?'<th>كود الربط</th>':''}
               <th>الكود التعدادي</th>
               <th>الأسرة/المنشأة</th>
               <th>العنوان</th>
@@ -28838,6 +29100,10 @@ function renderFrameTableV11(){
                   <div class="subtle">${esc(r.vel_name || '—')}</div>
                 </td>
                 <td class="nums">${esc(r.enumerator_area_code || '—')}</td>
+                ${showAreaType?`<td>${esc(frameAreaTypeArV12(r.area_type)||'—')}</td>`:''}
+                ${showCycle?`<td class="nums">${esc(r.frame_cycle_no||'—')}</td>`:''}
+                ${showSixth?`<td class="nums">${esc(r.sixth_no||'—')}</td>`:''}
+                ${showLink?`<td class="nums" dir="ltr" style="font-size:11px;max-width:150px;overflow-wrap:anywhere;">${esc(r.link_code||'—')}</td>`:''}
                 <td class="nums" style="white-space:nowrap;">
                   ${esc(r.census_entity_code || r.building_census_code || '—')}
                 </td>
@@ -28940,6 +29206,13 @@ function openFrameImportModalV11(projectId){
         أعمدة الأكواد خصوصًا 16 و24 خانة يجب أن تكون <strong>Text</strong> في Excel
         للحفاظ على الأصفار وعدم فقد الدقة العددية.
       </div>
+      ${(()=>{
+        const cy=proj.project_mode==='recurring'?(state.projectCycles||[]).find(x=>x.id===state.activeCycleId):null;
+        return cy?`<div class="notice-box" style="margin-bottom:14px;">
+          🔄 سيُرفع الإطار على <strong>الدورة ${esc(cy.cycle_no)} — ${esc(cy.cycle_code)}</strong>.
+          لو عمود «رقم الدورة» مكتوب في الملف يجب أن يكون <strong class="nums">${esc(cy.cycle_no)}</strong>، وأي صف مختلف يُرفض.
+        </div>`:'';
+      })()}
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn btn-outline btn-sm" onclick="downloadFrameTemplateV11()">
@@ -29004,7 +29277,10 @@ async function downloadFrameTemplateV11(){
     'اسم الأسرة/المنشأة',
     'العنوان بالتفصيل',
     'حضر / ريف',
-    'ملاحظات'
+    'ملاحظات',
+    'كود الربط',
+    'رقم الدورة',
+    'رقم السدس'
   ];
 
   const ws=XLSX.utils.aoa_to_sheet([headers]);
@@ -29021,6 +29297,9 @@ async function downloadFrameTemplateV11(){
     {'البند':'A/B/C/D','القاعدة':'A فوق الأرض، B تحت الأرض، C مسلوح، D مبنى عمل كامل من وحدة واحدة'},
     {'البند':'صيغة Excel','القاعدة':'اجعل أعمدة الأكواد Text، خصوصًا 16 و24 خانة'},
     {'البند':'حضر / ريف','القاعدة':'اختياري: اكتب «حضر» أو «ريف». لو فاضي مالوش تأثير على الحساب'},
+    {'البند':'كود الربط','القاعدة':'اختياري: كود ربط الأسرة/المنشأة بالنظام الآخر، والمفروض لا يتكرر'},
+    {'البند':'رقم الدورة','القاعدة':'اختياري: الملف الواحد لدورة واحدة. في المشروع الدوري يجب أن يطابق رقم الدورة المختارة'},
+    {'البند':'رقم السدس','القاعدة':'اختياري: رقم من 1 إلى 6'},
     {'البند':'عدد سجلات الدليل الإداري المرفق','القاعدة':String(districtsCacheRowCount)}
   ];
   const wi=XLSX.utils.json_to_sheet(instructions);
@@ -29039,7 +29318,7 @@ async function downloadFrameTemplateV11(){
   });
   const wd=XLSX.utils.json_to_sheet(directory);
   const wv=XLSX.utils.json_to_sheet([{
-    'الإصدار':'V11.0-RC1N3',
+    'الإصدار':'V12.0',
     'عدد سجلات الدليل الإداري':districtsCacheRowCount,
     'حالة التحميل': directory.length===districtsCacheRowCount ? 'مكتمل' : 'غير مكتمل'
   }]);
@@ -29056,7 +29335,7 @@ async function downloadFrameTemplateV11(){
   XLSX.utils.book_append_sheet(wb,wi,'تعليمات');
   XLSX.utils.book_append_sheet(wb,wd,'الدليل الإداري');
   XLSX.utils.book_append_sheet(wb,wv,'تحقق');
-  XLSX.writeFile(wb,'نموذج_استيراد_إطار_العمل_RC1N3.xlsx');
+  XLSX.writeFile(wb,'نموذج_استيراد_إطار_العمل_V12.xlsx');
   showToast(`✅ تم إنشاء النموذج ومعه ${fmtNum(districtsCacheRowCount)} سجل من الدليل الإداري`,'success');
 }
 
@@ -29168,7 +29447,7 @@ async function handleFrameFileV11(file,projectId){
       const chunk=rows.slice(i,i+frameImportC116.chunkSize);
       stage='upload-chunk-'+(i+1);
       frameImportC116Progress(node,i,rows.length,'جارِ رفع وفحص الصفوف...');
-      await callRPC('upload_frame_import_chunk_v11',{
+      await callRPC('upload_frame_import_chunk_v12',{
         p_batch_id:record.batchId,p_start_row:i+2,p_rows:chunk
       });
       record.nextOffset=i+chunk.length;
@@ -29274,6 +29553,20 @@ async function commitFrameImportV11(batchId,projectId,confirmed=false){
         ${bad?` · <span style="color:var(--danger)"><strong>${fmtNum(bad)}</strong> قيمة مش مفهومة (اكتب «حضر» أو «ريف»)</span>`:''}
       </div>`;
     }catch(e){ console.warn('[area types]',e.message); }
+    try{
+      const ex=await callRPC('apply_frame_extra_fields_v12',{p_batch_id:batchId});
+      const l=Number(ex?.link||0),c=Number(ex?.cycle||0),s=Number(ex?.sixth||0),d=Number(ex?.duplicate_links||0);
+      if(l||c||s) areaNote+=`<div class="notice-box" style="margin-top:9px">
+        كود الربط: <strong>${fmtNum(l)}</strong> · رقم الدورة: <strong>${fmtNum(c)}</strong> · رقم السدس: <strong>${fmtNum(s)}</strong>
+      </div>`;
+      if(d) areaNote+=`<div class="notice-box warn" style="margin-top:9px">
+        ⚠️ يوجد <strong>${fmtNum(d)}</strong> كود ربط مكرر في الإطار؛ راجع عمود «كود الربط».
+      </div>`;
+    }catch(e){
+      areaNote+=`<div class="notice-box danger" style="margin-top:9px">
+        تم حفظ الإطار، لكن تعذر حفظ كود الربط/الدورة/السدس: ${esc(e.message)}
+      </div>`;
+    }
     statusBox.innerHTML=`
       <div class="notice-box success">
         ✅ انتهى تطبيق الصفوف الصحيحة فقط.<br>
@@ -29502,7 +29795,7 @@ async function exportFrameExcelV11(projectId){
 
     while(true){
       const page=await callRPC(
-        'get_project_frame_v11',
+        'get_project_frame_v12',
         frameFilterParamsV11(state.activeProjectCache,offset,pageSize)
       );
       const rows=page||[];
@@ -29532,7 +29825,11 @@ async function exportFrameExcelV11(projectId){
       'مسلسل الأسرة/المنشأة بالإطار':r.frame_serial||'',
       'اسم الأسرة/المنشأة':r.entity_name||'',
       'العنوان بالتفصيل':r.detailed_address||'',
+      'حضر / ريف':frameAreaTypeArV12(r.area_type),
       'ملاحظات':r.notes||'',
+      'كود الربط':r.link_code||'',
+      'رقم الدورة':r.frame_cycle_no||'',
+      'رقم السدس':r.sixth_no||'',
       'اسم الباحث':r.researcher_name||'',
       'كود الباحث بالهيكل':r.researcher_slot_code||'',
       'حالة الإسناد':r.current_assignment_id?'مسند':'غير مسند',
@@ -29593,7 +29890,9 @@ async function openFrameAssignmentModalV11(mode,govId){
 
     const countText=mode==='selected'
       ? `${frameV11.selected.size} سجل محدد`
-      : 'سيتم اختيار أول N سجل غير مسند طبقًا للفلاتر الحالية';
+      : 'سيتم اختيار أول N سجل غير مسند طبقًا للفلاتر الحالية'+
+        (frameV11.filters.sixthNo?` · ${frameSixthLabelV12(frameV11.filters.sixthNo)}`:'')+
+        (frameV11.filters.cycleNo?` · الدورة ${frameV11.filters.cycleNo}`:'');
 
     showModal('frameAssignV11Modal',`
       <div class="modal-box">
@@ -29691,7 +29990,7 @@ async function submitFrameAssignmentV11(mode,govId){
       if(count<1) return showToast('أدخل عددًا صحيحًا','danger');
 
       readFrameFiltersV11();
-      n=await callRPC('bulk_assign_frame_first_n_v11',{
+      n=await callRPC('bulk_assign_frame_first_n_v12',{
         p_project_id:state.activeProjectCache.id,
         p_cycle_id:frameCycleIdV11(state.activeProjectCache),
         p_governorate_id:govId,
@@ -29699,7 +29998,10 @@ async function submitFrameAssignmentV11(mode,govId){
         p_count:count,
         p_center_code:frameV11.filters.centerCode||null,
         p_vel_code:frameV11.filters.velCode||null,
-        p_enumerator_area_code:frameV11.filters.areaCode||null
+        p_enumerator_area_code:frameV11.filters.areaCode||null,
+        p_area_type:frameV11.filters.areaType||null,
+        p_cycle_no:frameV11.filters.cycleNo?Number(frameV11.filters.cycleNo):null,
+        p_sixth_no:frameV11.filters.sixthNo?Number(frameV11.filters.sixthNo):null
       });
     }
 
@@ -29817,6 +30119,9 @@ const executionRC1O = {
   forms: [],
   selectedResearcherAssignmentId: null,
   selectedGovernorateId: '',
+  sixthNo: '',
+  sixthRows: [],
+  filterProjectId: null,
   statusFilter: '',
   search: '',
   offset: 0,
@@ -29879,28 +30184,41 @@ async function renderProjectExecutionV11Tab(proj){
       <h3>جارِ تحميل موقف التنفيذ...</h3>
     </div>`;
 
+  if(executionRC1O.filterProjectId!==proj.id){
+    executionRC1O.filterProjectId=proj.id;
+    executionRC1O.sixthNo='';
+  }
+  const exSixth=executionRC1O.sixthNo?Number(executionRC1O.sixthNo):null;
+
   try{
-    const [canManage, report, frameStatsRows] = await Promise.all([
+    const [canManage, report, frameStatsRows, sixthRows] = await Promise.all([
       callRPC('can_manage_field_execution_v11',{
         p_project_id:proj.id
       }),
       c1202Restricted()?callRPC('c1202_execution_report',{
-        p_project_id:proj.id,p_cycle_id:executionCycleIdRC1O(proj)
+        p_project_id:proj.id,p_cycle_id:executionCycleIdRC1O(proj),p_sixth_no:exSixth
       }).then(rows=>(rows||[]).filter(r=>!executionRC1O.selectedGovernorateId||Number(r.governorate_id)===Number(executionRC1O.selectedGovernorateId)))
-      :callRPC('get_field_execution_researcher_report_v11',{
+      :callRPC('get_field_execution_researcher_report_v12',{
         p_project_id:proj.id,p_cycle_id:executionCycleIdRC1O(proj),
-        p_governorate_id:executionRC1O.selectedGovernorateId?Number(executionRC1O.selectedGovernorateId):null
+        p_governorate_id:executionRC1O.selectedGovernorateId?Number(executionRC1O.selectedGovernorateId):null,
+        p_sixth_no:exSixth
       }),
       c1202Restricted()?Promise.resolve([]):callRPC('get_project_frame_stats_v11',{
         p_project_id:proj.id,
         p_cycle_id:executionCycleIdRC1O(proj)
-      }).catch(()=>[])
+      }).catch(()=>[]),
+      loadExecutionSixthsV12(proj)
     ]);
 
     executionRC1O.canManage=!!canManage;
     executionRC1O.report=report||[];
+    executionRC1O.sixthRows=sixthRows;
 
-    const frameStats=c1202Restricted()
+    const sixthRow=exSixth?(sixthRows||[]).find(r=>Number(r.sixth_no)===exSixth):null;
+    const frameStats=exSixth
+      ? {total_count:Number(sixthRow?.frame_count||0),
+         unassigned_count:Number(sixthRow?.frame_count||0)-Number(sixthRow?.target_count||0)}
+      : c1202Restricted()
       ? {total_count:null,unassigned_count:null}
       : (Array.isArray(frameStatsRows)?(frameStatsRows[0]||{}):(frameStatsRows||{}));
 
@@ -29991,6 +30309,16 @@ async function renderProjectExecutionV11Tab(proj){
             </select>
           </div>
 
+          ${(sixthRows||[]).some(r=>r.sixth_no)||exSixth?`
+          <div class="field">
+            <label>السدس</label>
+            <select id="ex_sixth_filter" class="input" onchange="executionChangeSixthV12(this.value)">
+              <option value="">كل الأسداس</option>
+              ${[1,2,3,4,5,6].filter(n=>n===exSixth||sixthRows.some(r=>Number(r.sixth_no)===n)).map(n=>`
+                <option value="${n}" ${n===exSixth?'selected':''}>${frameSixthLabelV12(n)}</option>`).join('')}
+            </select>
+          </div>`:''}
+
           <div class="field">
             <label>حالة الاستمارة</label>
             <select id="ex_status_filter" class="input">
@@ -30024,6 +30352,8 @@ async function renderProjectExecutionV11Tab(proj){
         </div>
       </div>
 
+      <div id="executionSixthsV12">${renderExecutionSixthsV12(sixthRows)}</div>
+
       <div id="executionHierarchyRC1O">
         ${renderExecutionHierarchyRC1O(executionRC1O.report)}
       </div>
@@ -30043,7 +30373,7 @@ async function renderProjectExecutionV11Tab(proj){
         ? '✓ حالات التنفيذ متطابقة مع المستهدف المسند ('+fmtNum(target)+'). إجمالي الإطار يشمل الوحدات غير المسندة أيضًا.'
         : '⚠️ عدم اتساق: مجموع حالات الاستمارات ('+fmtNum(statusTotal)+') يختلف عن المستهدف المسند ('+fmtNum(target)+'). يُرجى مراجعة بيانات الإسناد.';
     }
-    if(c1202Restricted()){
+    if(c1202Restricted() && !exSixth){
       c12027FrameScopeMetrics(proj,snapGov).then(counts=>{
         if(!isCurrent())return;
         const t=document.getElementById('c12026FrameTotal');
@@ -30194,6 +30524,60 @@ function renderExecutionHierarchyRC1O(rows){
   return html;
 }
 
+/* V12: متابعة التنفيذ حسب السدس */
+async function loadExecutionSixthsV12(proj){
+  try{
+    return await callRPC('get_field_execution_sixth_report_v12',{
+      p_project_id:proj.id,
+      p_cycle_id:executionCycleIdRC1O(proj),
+      p_governorate_id:executionRC1O.selectedGovernorateId?Number(executionRC1O.selectedGovernorateId):null
+    })||[];
+  }catch(err){
+    console.warn('[execution sixths]',err?.message||err);
+    return [];
+  }
+}
+function renderExecutionSixthsV12(rows){
+  if(!(rows||[]).some(r=>r.sixth_no)) return '';
+  const cols=['frame_count','target_count','full_count','partial_count','excluded_count','in_progress_count','not_started_count'];
+  const pct=r=>{
+    const target=Number(r.target_count||0);
+    const done=Number(r.full_count||0)+Number(r.partial_count||0)+Number(r.excluded_count||0);
+    return target?Math.floor(done/target*1000)/10:0;
+  };
+  const line=(label,r,total=false)=>`
+    <tr style="${total?'background:#f4f7fb;font-weight:800;':String(r.sixth_no)===String(executionRC1O.sixthNo)?'background:#fff8e6;':''}">
+      <td>${label}</td>
+      ${cols.map(c=>`<td class="nums">${fmtNum(r[c]||0)}</td>`).join('')}
+      <td style="min-width:120px;">
+        <div class="progress-track"><span style="width:${pct(r)}%"></span></div>
+        <div class="nums subtle">${pct(r)}%</div>
+      </td>
+    </tr>`;
+  const sum=Object.fromEntries(cols.map(c=>[c,executionSumRC1O(rows,c)]));
+  return `
+    <div class="card" style="padding:0;overflow:hidden;margin-top:14px;">
+      <div style="padding:12px 14px;border-bottom:1px solid var(--border);">
+        <strong>📅 التنفيذ حسب السدس</strong>
+        <div class="subtle">نسبة الإنجاز = (كامل + جزئي + مستبعد) ÷ المستهدف المسند</div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>السدس</th><th>الإطار</th><th>المستهدف المسند</th><th>كامل</th><th>جزئي</th>
+          <th>مستبعد</th><th>جاري</th><th>لم يبدأ</th><th>الإنجاز</th></tr></thead>
+        <tbody>${rows.map(r=>line(r.sixth_no
+            ?`<button class="link-btn" onclick="executionChangeSixthV12('${Number(r.sixth_no)}')">${frameSixthLabelV12(r.sixth_no)}</button>`
+            :'بدون سدس',r)).join('')}
+          ${line('الإجمالي',sum,true)}</tbody>
+      </table></div>
+    </div>`;
+}
+async function executionChangeSixthV12(v){
+  executionRC1O.sixthNo=v||'';
+  executionRC1O.selectedResearcherAssignmentId=null;
+  executionRC1O.offset=0;
+  await renderProjectExecutionV11Tab(state.activeProjectCache);
+}
+
 async function executionChangeGovernorateRC1O(){
   const el=document.getElementById('ex_gov_filter');
   executionRC1O.selectedGovernorateId=el?.value||'';
@@ -30230,7 +30614,7 @@ async function loadExecutionFormsRC1O(){
     </div>`;
 
   try{
-    const rows=await callRPC('get_field_execution_forms_v11',{
+    const rows=await callRPC('get_field_execution_forms_v12',{
       p_project_id:proj.id,
       p_cycle_id:executionCycleIdRC1O(proj),
       p_researcher_assignment_id:executionRC1O.selectedResearcherAssignmentId,
@@ -30240,7 +30624,8 @@ async function loadExecutionFormsRC1O(){
       p_status:executionRC1O.statusFilter||null,
       p_search:executionRC1O.search||null,
       p_offset:executionRC1O.offset,
-      p_limit:executionRC1O.limit
+      p_limit:executionRC1O.limit,
+      p_sixth_no:executionRC1O.sixthNo?Number(executionRC1O.sixthNo):null
     });
 
     executionRC1O.forms=rows||[];
@@ -30433,17 +30818,21 @@ async function saveExecutionFormRC1O(workUnitId){
     await loadExecutionFormsRC1O();
 
     const report=await callRPC(
-      'get_field_execution_researcher_report_v11',
+      'get_field_execution_researcher_report_v12',
       {
         p_project_id:state.activeProjectCache.id,
         p_cycle_id:executionCycleIdRC1O(state.activeProjectCache),
         p_governorate_id:executionRC1O.selectedGovernorateId
           ? Number(executionRC1O.selectedGovernorateId)
-          : null
+          : null,
+        p_sixth_no:executionRC1O.sixthNo?Number(executionRC1O.sixthNo):null
       }
     );
 
     executionRC1O.report=report||[];
+    executionRC1O.sixthRows=await loadExecutionSixthsV12(state.activeProjectCache);
+    const sixthBox=document.getElementById('executionSixthsV12');
+    if(sixthBox) sixthBox.innerHTML=renderExecutionSixthsV12(executionRC1O.sixthRows);
 
     const hierarchy=document.getElementById('executionHierarchyRC1O');
     if(hierarchy){
@@ -30521,12 +30910,13 @@ async function collectExecutionFormsForExportRC1O(){
   for(const gid of targets){
   offset=0;
   while(true){
-    const page=await callRPC('get_field_execution_forms_v11',{
+    const page=await callRPC('get_field_execution_forms_v12',{
       p_project_id:proj.id,
       p_cycle_id:executionCycleIdRC1O(proj),
       p_researcher_assignment_id:null,
       p_governorate_id:gid,
-      p_status:null,p_search:null,p_offset:offset,p_limit:pageSize
+      p_status:null,p_search:null,p_offset:offset,p_limit:pageSize,
+      p_sixth_no:executionRC1O.sixthNo?Number(executionRC1O.sixthNo):null
     });
     const rows=(page||[]).filter(r=>!c1202Restricted()||(
       (r.governorate_id!=null&&Number(r.governorate_id)===Number(gid))||
@@ -30562,6 +30952,9 @@ async function exportExecutionBalancesV11(projectId){
       'اسم الباحث':r.researcher_name||'',
       'مسلسل الأسرة/المنشأة بالإطار':r.frame_serial||'',
       'رقم الأسرة/المنشأة من التعداد':r.census_entity_code||'',
+      'كود الربط':r.link_code||'',
+      'رقم الدورة':r.frame_cycle_no||'',
+      'رقم السدس':r.sixth_no||'',
       'اسم الأسرة/المنشأة':r.entity_name||'',
       'العنوان بالتفصيل':r.detailed_address||'',
       'حالة التنفيذ':executionStatusArRC1O(r.execution_status),
@@ -31061,12 +31454,12 @@ async function v11ExportReassignmentHistory(){
  }catch(e){showToast(e.message,'danger');}
 }
 
-const c120 = { project:'', gov:'', status:'active', requestTab:'seating', requestCache:null };
+const c120 = { project:'', gov:'', cycle:'current', status:'active', requestTab:'seating', requestCache:null };
 function c120N(v){return fmtNum(Number(v||0));}
 function c120Date(v){return v?fmtDateTime(v):'—';}
 function c120Option(v,label,selected){return `<option value="${esc(v)}" ${String(v)===String(selected)?'selected':''}>${esc(label)}</option>`;}
 async function c120Rpc(name, args={}){
- if(['c120_dashboard','c120_governorates','v1_dashboard_scope_v2'].includes(name))return c12023ReadRpc(name,args);
+ if(['c120_dashboard','c120_governorates','v1_dashboard_scope_v12'].includes(name))return c12023ReadRpc(name,args);
  const started=performance.now();
  const readOnly=['c120_dashboard','c120_governorates','c120_requests',
   'c120_exceptions','c120_conflicts','c120_exception_candidates'].includes(name);
@@ -31128,7 +31521,7 @@ async function c12026ActiveProjects(projects){
 }
 /* Issued / in processing / remaining from payment sheets of the projects in scope
    (same status rules as the Finance tab: draft and cancelled have no effect). */
-async function c120FillFinFlow(projectIds,seq){
+async function c120FillFinFlow(projectIds,seq,cycleId=null){
   const el=()=>document.getElementById('c120FinFlow');
   try{
     if(!projectIds.length){ if(el()) el().innerHTML=''; return; }
@@ -31136,7 +31529,8 @@ async function c120FillFinFlow(projectIds,seq){
       .select('id,status',o).in('project_id',projectIds)
       .in('status',['issued','partially_paid','paid']).order('id'));
     if(bRes.error) throw bRes.error;
-    const ids=(bRes.data||[]).map(b=>b.id);
+    const flow=cycleId?finInCycle(await finCycleMap(projectIds[0]),'batches',bRes.data||[],cycleId):(bRes.data||[]);
+    const ids=flow.map(b=>b.id);
     let sheets=[];
     for(let i=0;i<ids.length;i+=200){
       const r=await fetchAllPagedV11(o=>sb.from('project_payment_batch_sheets_v11')
@@ -31174,10 +31568,10 @@ async function renderDashboard(){
     const validStatuses=['active','draft','finished','all'];
     if(!validStatuses.includes(c120.status))c120.status='active';
     const scopeBase={p_project_id:null,p_governorate_id:null,p_project_status:c120.status};
-    const scopeSelected={p_project_id:c120.project||null,p_governorate_id:c120.gov?Number(c120.gov):null,p_project_status:c120.status};
-    const baseCall=c120Rpc('v1_dashboard_scope_v2',scopeBase);
+    const scopeSelected={p_project_id:c120.project||null,p_governorate_id:c120.gov?Number(c120.gov):null,p_project_status:c120.status,p_cycle:c120.project?c120.cycle:'current'};
+    const baseCall=c120Rpc('v1_dashboard_scope_v12',scopeBase);
     const selectedCall=(scopeSelected.p_project_id||scopeSelected.p_governorate_id)
-      ?c120Rpc('v1_dashboard_scope_v2',scopeSelected):baseCall;
+      ?c120Rpc('v1_dashboard_scope_v12',scopeSelected):baseCall;
     const [base,stats]=await Promise.all([baseCall,selectedCall]);
     if(state.tab!=='dashboard'||seq!==v11FastDashboardSequence)return;
     if(!base || !stats || stats.scope_status!==c120.status || !Array.isArray(base.projects))
@@ -31219,6 +31613,9 @@ async function renderDashboard(){
         <div class="field"><label for="c120Project">المشروع</label><select id="c120Project" onchange="c120SetDashboardFilter('project',this.value)">
           ${c120Option('','جميع المشروعات في النطاق',c120.project)}${projects.map(p=>c120Option(p.id,p.name,c120.project)).join('')}
         </select></div>
+        ${c120.project&&(stats.cycles||[]).length?`<div class="field"><label for="c120Cycle">الدورة</label><select id="c120Cycle" onchange="c120SetDashboardFilter('cycle',this.value)">
+          ${stats.cycles.map(x=>c120Option(x.id,`${x.status==='open'?'':'🔒 '}${x.code}${x.title?' · '+x.title:''}`,stats.cycle_id||'')).join('')}${c120Option('all','كل الدورات مجمعة',stats.cycle_id?'':'all')}
+        </select></div>`:''}
         <div class="field"><label for="c120Gov">المحافظة</label><select id="c120Gov" onchange="c120SetDashboardFilter('gov',this.value)">
           ${c120Option('','جميع المحافظات في النطاق',c120.gov)}${govs.map(g=>c120Option(g.id,g.name,c120.gov)).join('')}
         </select></div>
@@ -31293,7 +31690,7 @@ async function renderDashboard(){
         </div>`:`<div class="v1-e-note">${esc(cashNote)}</div>`}
         <p class="v1-e-small">${esc(cashNote)}</p>
       </section>`:''}
-      ${admin&&cashAccessible?(setTimeout(()=>c120FillFinFlow(c120.project?[String(c120.project)]:[...projectIds],seq),0),''):''}
+      ${admin&&cashAccessible?(setTimeout(()=>c120FillFinFlow(c120.project?[String(c120.project)]:[...projectIds],seq,stats.cycle_id||null),0),''):''}
       ${admin?'<section class="v1-e-panel" id="c120AdminStats"><h3 class="v1-e-section-title">👤 إحصائيات حسابات المنصة</h3><p class="v1-e-small">جار تحميل عدد الحسابات (إحصاء عام مستقل عن فلتر المشروعات)…</p></section>':''}
     </div>`;
     v1EThemeRenderProjectRows(c120.project?projects.filter(p=>String(p.id)===String(c120.project)):projects);
@@ -31318,10 +31715,12 @@ function c120SetDashboardFilter(which,value){
   if(which==='status'){
     if(!admin){showToast('فلتر حالات المشروعات للمشرف العام فقط','danger');return;}
     if(!['active','draft','finished','all'].includes(value))return;
-    c120.status=value;c120.project='';c120.gov='';
+    c120.status=value;c120.project='';c120.gov='';c120.cycle='current';
   }else if(which==='project'){
     if(value&&!c12026ActiveProjectIds?.has(String(value))){showToast('المشروع خارج نطاق العرض المصرح به','danger');return;}
-    c120.project=value;c120.gov='';
+    c120.project=value;c120.gov='';c120.cycle='current';
+  }else if(which==='cycle'){
+    c120.cycle=value||'current';
   }else if(which==='gov'){
     c120.gov=value;
   }else return;
@@ -31350,7 +31749,7 @@ async function renderGovernorates(){
     </div>`;
  }catch(e){showError('content',e.message);}
 }
-function c120SetGovProject(id){if(id&&!c12026ActiveProjectIds.has(String(id)))return showToast('المشروع غير نشط','danger');c120.project=id;c120.gov='';renderGovernorates();}
+function c120SetGovProject(id){if(id&&!c12026ActiveProjectIds.has(String(id)))return showToast('المشروع غير نشط','danger');c120.project=id;c120.cycle='current';c120.gov='';renderGovernorates();}
 
 async function renderGovernorateDetail(){
  const c=document.getElementById('content');c.innerHTML='<div class="card"><h3>تفاصيل المحافظة</h3><p class="subtle">جار عرض البيانات المسموح بها…</p></div>';
