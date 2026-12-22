@@ -28476,7 +28476,8 @@ function frameFilterParamsV11(proj, offset=0, limit=frameV11.limit){
     p_limit: limit,
     p_area_type: f.areaType || null,
     p_cycle_no: f.cycleNo ? Number(f.cycleNo) : null,
-    p_sixth_no: f.sixthNo ? Number(f.sixthNo) : null
+    p_sixth_no: f.sixthNo ? Number(f.sixthNo) : null,
+    p_spatial_plot_no: f.plotNo || null
   };
 }
 
@@ -28500,6 +28501,8 @@ function readFrameFiltersV11(){
   if(sixthNo) frameV11.filters.sixthNo = sixthNo.value;
   if(ast) frameV11.filters.assignmentState = ast.value;
   if(search) frameV11.filters.search = search.value.trim();
+  const plotSel = document.getElementById('fr_plot');
+  if(plotSel) frameV11.filters.plotNo = plotSel.value;
 }
 
 function resetFrameSelectionV11(){
@@ -28818,6 +28821,12 @@ async function renderProjectUnitsTab(proj){
               ${frameCurrentOptionV12(frameV11.filters.areaCode)}
             </select>
           </div>
+          <div class="field" id="fw_plot">
+            <label>رقم القطعة المساحية</label>
+            <select id="fr_plot" class="input nums" onchange="frameFacetChangedV12('plot')" disabled>
+              ${frameCurrentOptionV12(frameV11.filters.plotNo)}
+            </select>
+          </div>
           ${proj.project_mode==='recurring'?`
           <div class="field">
             <label>رقم الدورة</label>
@@ -28906,7 +28915,7 @@ async function renderProjectUnitsTab(proj){
    الفلتر الذي لا توجد له بيانات في المشروع/الدورة يظهر مقفولًا مع السبب. */
 function frameEmptyFiltersV12(){
   return {governorateId:'',centerCode:'',velCode:'',areaCode:'',areaType:'',
-    cycleNo:'',sixthNo:'',assignmentState:'all',search:''};
+    cycleNo:'',sixthNo:'',plotNo:'',assignmentState:'all',search:''};
 }
 function frameCurrentOptionV12(v){
   /* يحافظ على القيمة المختارة حتى تصل القائمة من الخادم */
@@ -28935,11 +28944,11 @@ async function loadFrameFacetsV12(){
   const p=frameFilterParamsV11(proj);
   let data=null;
   try{
-    data=await callRPC('get_frame_facets_v12',{
+    data=await callRPC('get_frame_facets_v15',{
       p_project_id:p.p_project_id,p_cycle_id:p.p_cycle_id,p_governorate_id:p.p_governorate_id,
       p_center_code:p.p_center_code,p_vel_code:p.p_vel_code,p_enumerator_area_code:p.p_enumerator_area_code,
       p_assignment_state:p.p_assignment_state,p_area_type:p.p_area_type,
-      p_cycle_no:p.p_cycle_no,p_sixth_no:p.p_sixth_no
+      p_cycle_no:p.p_cycle_no,p_sixth_no:p.p_sixth_no,p_spatial_plot_no:p.p_spatial_plot_no
     });
   }catch(err){
     if(seq===frameV11.facetSeq) showToast('تعذر تحميل قوائم الفلاتر: '+err.message,'danger');
@@ -28956,6 +28965,8 @@ async function loadFrameFacetsV12(){
     f.centerCode?'':'اختر القسم/المركز أولًا');
   frameFillSelectV12('fr_area',data?.areas,f.areaCode,'كل مناطق المعاونين',x=>String(x.code),
     !(has.area||f.areaCode)?'لا توجد بيانات في الإطار':f.velCode?'':'اختر الشياخة/القرية أولًا');
+  frameFillSelectV12('fr_plot',data?.plots,f.plotNo,'كل القطع المساحية',named,
+    !(has.plot||f.plotNo)?'لا توجد بيانات في الإطار':f.governorateId?'':'اختر المحافظة أولًا');
   frameFillSelectV12('fr_area_type',data?.area_types,f.areaType,'الكل',x=>frameAreaTypeArV12(x.code),
     has.area_type||f.areaType?'':'لا توجد بيانات في الإطار');
   frameFillSelectV12('fr_cycle_no',data?.cycles,f.cycleNo,'كل الدورات',x=>`الدورة ${x.code}`,
@@ -28972,9 +28983,10 @@ function frameClearSelectsV12(ids){
 }
 /* اختيار مستوى أعلى يمسح المستويات التابعة له */
 function frameFacetChangedV12(kind){
-  if(kind==='gov') frameClearSelectsV12(['fr_center','fr_vel','fr_area']);
-  if(kind==='center') frameClearSelectsV12(['fr_vel','fr_area']);
-  if(kind==='vel') frameClearSelectsV12(['fr_area']);
+  if(kind==='gov') frameClearSelectsV12(['fr_center','fr_vel','fr_area','fr_plot']);
+  if(kind==='center') frameClearSelectsV12(['fr_vel','fr_area','fr_plot']);
+  if(kind==='vel') frameClearSelectsV12(['fr_area','fr_plot']);
+  if(kind==='area'||kind==='sixth'||kind==='cycle') frameClearSelectsV12(['fr_plot']);
   reloadFrameV11(true);
 }
 function frameGovChangedV11(){ frameFacetChangedV12('gov'); }
@@ -29042,7 +29054,7 @@ async function loadFramePageV11(proj){
 
   try{
     const rows = await callRPC(
-      'get_project_frame_v12',
+      'get_project_frame_v15',
       frameFilterParamsV11(proj,frameV11.offset,frameV11.limit)
     );
 
@@ -29070,6 +29082,7 @@ function renderFrameTableV11(){
   const showCycle = rows.some(r=>r.frame_cycle_no);
   const showSixth = rows.some(r=>r.sixth_no);
   const showAreaType = rows.some(r=>r.area_type);
+  const showPlot = rows.some(r=>r.spatial_plot_no);
 
   if(rows.length===0){
     box.innerHTML = `
@@ -29104,6 +29117,7 @@ function renderFrameTableV11(){
               <th>القسم/المركز</th>
               <th>الشياخة/القرية</th>
               <th>منطقة المعاون</th>
+              ${showPlot?'<th>رقم القطعة المساحية</th>':''}
               ${showAreaType?'<th>حضر / ريف</th>':''}
               ${showCycle?'<th>الدورة</th>':''}
               ${showSixth?'<th>السدس</th>':''}
@@ -29139,6 +29153,7 @@ function renderFrameTableV11(){
                   <div class="subtle">${esc(r.vel_name || '—')}</div>
                 </td>
                 <td class="nums">${esc(r.enumerator_area_code || '—')}</td>
+                ${showPlot?`<td class="nums"><strong>${esc(r.spatial_plot_no||'—')}</strong></td>`:''}
                 ${showAreaType?`<td>${esc(frameAreaTypeArV12(r.area_type)||'—')}</td>`:''}
                 ${showCycle?`<td class="nums">${esc(r.frame_cycle_no||'—')}</td>`:''}
                 ${showSixth?`<td class="nums">${esc(r.sixth_no||'—')}</td>`:''}
@@ -29919,7 +29934,7 @@ async function exportFrameExcelV11(projectId){
 
     while(true){
       const page=await callRPC(
-        'get_project_frame_v12',
+        'get_project_frame_v15',
         frameFilterParamsV11(state.activeProjectCache,offset,pageSize)
       );
       const rows=page||[];
@@ -30015,6 +30030,7 @@ async function openFrameAssignmentModalV11(mode,govId){
     const countText=mode==='selected'
       ? `${frameV11.selected.size} سجل محدد`
       : 'سيتم اختيار أول N سجل غير مسند طبقًا للفلاتر الحالية'+
+        (frameV11.filters.plotNo?` · القطعة المساحية ${frameV11.filters.plotNo}`:'')+
         (frameV11.filters.sixthNo?` · ${frameSixthLabelV12(frameV11.filters.sixthNo)}`:'')+
         (frameV11.filters.cycleNo?` · الدورة ${frameV11.filters.cycleNo}`:'');
 
@@ -30114,7 +30130,7 @@ async function submitFrameAssignmentV11(mode,govId){
       if(count<1) return showToast('أدخل عددًا صحيحًا','danger');
 
       readFrameFiltersV11();
-      n=await callRPC('bulk_assign_frame_first_n_v12',{
+      n=await callRPC('bulk_assign_frame_first_n_v15',{
         p_project_id:state.activeProjectCache.id,
         p_cycle_id:frameCycleIdV11(state.activeProjectCache),
         p_governorate_id:govId,
@@ -30125,7 +30141,8 @@ async function submitFrameAssignmentV11(mode,govId){
         p_enumerator_area_code:frameV11.filters.areaCode||null,
         p_area_type:frameV11.filters.areaType||null,
         p_cycle_no:frameV11.filters.cycleNo?Number(frameV11.filters.cycleNo):null,
-        p_sixth_no:frameV11.filters.sixthNo?Number(frameV11.filters.sixthNo):null
+        p_sixth_no:frameV11.filters.sixthNo?Number(frameV11.filters.sixthNo):null,
+        p_spatial_plot_no:frameV11.filters.plotNo||null
       });
     }
 
