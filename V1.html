@@ -4366,6 +4366,7 @@ async function boot(){
     };
   })();
   
+  watchWritesV17(sb);
   const { data: { session: sessionData } } = await sb.auth.getSession();
 session = sessionData;
   
@@ -4593,7 +4594,7 @@ async function loadProfile(){
 
   if(state.tab==='dashboard'){
     // Use the existing per-user scoped read cache; route() consumes the same promise.
-    c12023ReadRpc('c120_dashboard',{}).catch(err=>
+    c12023ReadRpc('v1_dashboard_scope_v12',{p_project_id:null,p_governorate_id:null,p_project_status:'active'}).catch(err=>
       console.warn('[V11 fast] dashboard warm-up:',err.message));
   }
 
@@ -9572,12 +9573,58 @@ async function commitProject(){
   }
 }
 
+/* V17: بيانات رأس المشروع (الخانات والمحافظات والصلاحيات والدورات) تُحفظ 45 ثانية لتسريع التنقل بين التبويبات.
+   أي حفظ أو اعتماد من هذه الصفحة يمسحها فورًا، وكذلك زر «تحديث البيانات». */
+function projectHeadV17(proj,govs){
+  const pid=proj.id,mode=proj.project_mode||'';
+  const load=async()=>{
+    const restricted=c1202Restricted();
+    const pmRows=profile?.role==='project_manager'?c12024ReadStructure(pid):null;
+    return await Promise.all([
+      restricted?{count:0}:pmRows?pmRows.then(rows=>({count:rows.length}))
+        :sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',pid),
+      restricted?{count:0}:pmRows?pmRows.then(rows=>({count:rows.filter(x=>!!x.individual_id).length}))
+        :sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',pid).eq('status','filled'),
+      restricted?{data:(govs||[]).map(g=>({governorate_id:Number(g.id)}))}:sb.from('project_governorates').select('*').eq('project_id',pid),
+      restricted?false:callRPC('can_manage_project_finance_v11',{p_project_id:pid}),
+      callRPC('can_operate_project_v11',{p_project_id:pid}),
+      mode==='recurring'?callRPC('get_project_cycles_v12',{p_project_id:pid}):[]
+    ]);
+  };
+  const args={pid,mode};
+  const p=c12023Cached('project-head-v17',args,load,45000);
+  p.then(r=>{ if(r.some(x=>x&&x.error)) c12023ReadCache.delete(c12023Key('project-head-v17',args)); },()=>{});
+  return p;
+}
+function clearProjectHeadV17(){
+  for(const k of c12023ReadCache.keys()) if(k.includes('|project-head-v17|')) c12023ReadCache.delete(k);
+}
+const readOnlyRpcV17=/^(get_|can_|list_|match_|preview_|c1202_|c12024_|c120_(dashboard|governorates|can_access|requests|conflicts|exceptions|exception_candidates)$|v1_(dashboard|notification|mark)|v11_(pending|list|project_reassignment)|gd_(my|batch|list|candidates))/;
+function watchWritesV17(client){
+  const after=q=>{ const t0=q.then.bind(q); q.then=(ok,fail)=>t0(r=>{clearProjectHeadV17();return ok?ok(r):r;},x=>{clearProjectHeadV17();if(fail)return fail(x);throw x;}); return q; };
+  const rpc0=client.rpc.bind(client);
+  client.rpc=(fn,...rest)=>{ const q=rpc0(fn,...rest); return readOnlyRpcV17.test(fn)?q:after(q); };
+  const from0=client.from.bind(client);
+  client.from=table=>{
+    const b=from0(table);
+    for(const m of ['insert','update','upsert','delete']){
+      const f=b[m]; if(typeof f==='function') b[m]=(...a)=>after(f.apply(b,a));
+    }
+    return b;
+  };
+}
+
 async function renderProjectDetail(){
   const c=document.getElementById('content');
   const routeEpoch=state.c12023NavEpoch;
   const projectAtStart=state.activeProjectId;
   const tabAtStart=state.projectTab;
   const isStale=()=>routeEpoch!==state.c12023NavEpoch||state.tab!=='project-detail'||state.activeProjectId!==projectAtStart||state.projectTab!==tabAtStart;
+  /* V17: فحص الصلاحية ورأس المشروع يبدآن مع بيانات المشروع بدل انتظار كل خطوة؛ العرض لا يتم إلا بعد نجاح الفحص */
+  if(!state.activeProjectCache) clearProjectHeadV17();
+  const scopePromiseV17=c12023ProjectScope(projectAtStart); scopePromiseV17.catch(()=>{});
+  const headPromiseV17=(!c1202Restricted()&&state.activeProjectCache?.project_mode)?projectHeadV17(state.activeProjectCache):null;
+  headPromiseV17?.catch(()=>{});
   if(!state.activeProjectCache){
     const {data,error}=await sb.from('projects').select('*').eq('id',state.activeProjectId).maybeSingle();
     if(isStale())return;
@@ -9600,7 +9647,7 @@ async function renderProjectDetail(){
 
   let scope23;
   try {
-    scope23=await c12023ProjectScope(proj.id);
+    scope23=await scopePromiseV17;
     if(isStale())return;
     if(scope23.permitted!==true) return showError('content','المشروع خارج نطاق صلاحيتك');
     if(c1202Restricted()) {
@@ -9632,21 +9679,7 @@ async function renderProjectDetail(){
   ]);
 
   try{
-    const projectManagerStructure=profile?.role==='project_manager'?c12024ReadStructure(proj.id):null;
-    const [slots,filled,pg,canManage,canOperate,cycles]=await Promise.all([
-      c1202Restricted()?Promise.resolve({count:0}):projectManagerStructure
-        ? projectManagerStructure.then(rows=>({count:rows.length}))
-        : sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',proj.id),
-      c1202Restricted()?Promise.resolve({count:0}):projectManagerStructure
-        ? projectManagerStructure.then(rows=>({count:rows.filter(x=>!!x.individual_id).length}))
-        : sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',proj.id).eq('status','filled'),
-      c1202Restricted()?Promise.resolve({data:(scope23.govs||[]).map(g=>({governorate_id:Number(g.id)}))}):sb.from('project_governorates').select('*').eq('project_id',proj.id),
-      c1202Restricted()?Promise.resolve(false):callRPC('can_manage_project_finance_v11',{p_project_id:proj.id}),
-      c1202Restricted()?c12023Cached('project-operate',{pid:proj.id},()=>callRPC('can_operate_project_v11',{p_project_id:proj.id}),45000):callRPC('can_operate_project_v11',{p_project_id:proj.id}),
-      proj.project_mode==='recurring'
-        ? callRPC('get_project_cycles_v12',{p_project_id:proj.id})
-        : Promise.resolve([])
-    ]);
+    const [slots,filled,pg,canManage,canOperate,cycles]=await (headPromiseV17||projectHeadV17(proj,scope23.govs));
 
     if(isStale())return;
     state.currentProjectCanManage=canManage===true;
@@ -14269,7 +14302,8 @@ async function renderProjectOverviewV11(proj, pg){
       fetchAllPagedSafeV11('project_advances','amount,status',q=>q.eq('project_id',proj.id)),
       sb.from('training_events').select('id,status').eq('project_id',proj.id),
       sb.from('assignments').select('id',{count:'exact',head:true}).eq('project_id',proj.id).eq('status','active'),
-      sb.from('work_units').select('id',{count:'exact',head:true}).eq('project_id',proj.id)
+      /* V17: نفس العدد من مؤشرات المشروع بدل فحص كل سجل على حدة */
+      sb.rpc('c120_dashboard',{p_project_id:proj.id,p_governorate_id:null}).then(r=>({count:r.error?null:Number(r.data?.units||0)}))
     ]);
 
     const ex = execRes;
@@ -14307,7 +14341,7 @@ async function renderProjectOverviewV11(proj, pg){
 
       <div class="kpi-grid">
         <div class="kpi-card"><div class="num nums">${assignmentsRes.count || 0}</div><div class="lbl">تسكينات نشطة</div></div>
-        <div class="kpi-card teal"><div class="num nums">${unitsRes.count || 0}</div><div class="lbl">وحدات / مناطق عمل</div></div>
+        <div class="kpi-card teal"><div class="num nums">${unitsRes.count==null?'—':unitsRes.count}</div><div class="lbl">وحدات / مناطق عمل</div></div>
         <div class="kpi-card success"><div class="num nums">${executionPct==null?'—':executionPct+'%'}</div><div class="lbl">الاستيفاء الكامل من المستهدف</div></div>
         <div class="kpi-card amber"><div class="num nums">${q.filter(x=>x.status==='confirmed').length}</div><div class="lbl">أخطاء جودة مثبتة</div></div>
       </div>
