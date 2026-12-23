@@ -2836,6 +2836,29 @@ function jobBlockReason(w){
   if(w.job_group==='craft') r.push('المجموعة: الحرفية والخدمة المعاونة');
   return r.join('، ');
 }
+/* V19: seated workers whose job makes them unavailable for field work. Alert only — nobody is removed. */
+let blockedSeatedV19=new Map();
+async function loadBlockedSeatedV19(projectId){
+  try{
+    const rows=await callRPC('get_blocked_seated_v19',{p_project_id:projectId||null})||[];
+    blockedSeatedV19=new Map(rows.map(x=>[String(x.slot_id),x]));
+    return rows;
+  }catch(e){ console.warn('[blocked seated]',e.message); blockedSeatedV19=new Map(); return []; }
+}
+function blockedSeatedTagV19(slot){
+  const x=slot&&slot.individual_id&&blockedSeatedV19.get(String(slot.id));
+  return x?`<span class="badge badge-danger" title="${esc(x.block_reason)}">⛔ غير متاح للميدان</span>`:'';
+}
+function blockedSeatedBannerV19(rows){
+  if(!rows?.length) return '';
+  const roleAr={supervisor:'مشرف',reviewer:'مراجع',researcher:'باحث',coordinator:'منسق'};
+  return `<div class="card" id="blockedSeatedV19" role="alert" style="border-inline-start:4px solid var(--danger,#b3261e);">
+    <h3 style="margin:0 0 8px;">⛔ متسكنون غير متاحين للعمل الميداني (${rows.length})</h3>
+    <div class="subtle" style="margin-bottom:8px;">التسكين مستمر ولم يتغير. للإبقاء عليهم: سجّل قرار «متاح للعمل الميداني» مع السبب من بيانات المشتغل (المشرف العام)، أو استبدلهم.</div>
+    <div class="table-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>الدور</th><th>المحافظة</th><th>السبب</th></tr></thead><tbody>
+    ${rows.map(x=>`<tr><td class="nums">${esc(x.slot_code)}</td><td>${esc(x.full_name)}</td><td>${esc(roleAr[x.slot_role]||x.slot_role)}</td><td>${esc(govName(x.governorate_id))}</td><td>${esc(x.block_reason)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
 function jobFieldBadge(w){
   if(!w || w.contract_type!=='internal') return '';
   const why=jobBlockReason(w);
@@ -7135,7 +7158,7 @@ async function refreshMainAssignmentCandidates(){
            ${rule.role==='researcher'
              ? `· خارج المحافظة: <strong>${rule.allow_outside_governorate_researchers?'مسموح':'غير مسموح'}</strong>`
              : ''}
-           · المرشحون الظاهرون مطابقون أيضًا للإتاحة الزمنية والجغرافية.`
+           · المرشحون الظاهرون مطابقون أيضًا للإتاحة الزمنية والجغرافية، وغير المتاحين للميدان لا يظهرون.`
         : `لا يوجد اشتراط معتمد لهذه الوظيفة والمحافظة؛
            يتم تطبيق الإتاحة الزمنية والجغرافية فقط.`;
     }
@@ -9884,6 +9907,7 @@ async function renderProjectStructureTab(proj, govIds){
   
   try {
 
+    const blockedPromiseV19 = loadBlockedSeatedV19(proj.id);
     const slots = c12024UseScopedStructureRead()
       ? await c12024ReadStructure(proj.id)
       : await (async()=>{
@@ -9910,8 +9934,10 @@ async function renderProjectStructureTab(proj, govIds){
 
     const canEdit = isCentral();
     const canAssign = ['admin','region','office'].includes(profile?.role);
+    const blockedRowsV19 = await blockedPromiseV19;
     
     body.innerHTML = `
+      ${blockedSeatedBannerV19(blockedRowsV19)}
       <div class="card">
         <div class="flex-between" style="margin-bottom:14px;">
           <h3 style="margin:0;">🧩 الهيكل التنظيمي — ${(slots||[]).length} خانة · ${(slots||[]).filter(x=>x.individual_id).length} مسكّن · ${(slots||[]).filter(x=>!x.individual_id).length} شاغر</h3>
@@ -9968,7 +9994,7 @@ async function renderProjectStructureTab(proj, govIds){
                         <span class="node-code nums">${esc(sup.code)}</span>
                         <span class="node-role">مشرف</span>
                         ${sup.individual_id ? `
-                          <span class="node-person">${esc(sup.individuals?.full_name || '—')}</span>
+                          <span class="node-person">${esc(sup.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(sup)}
                           <span class="badge badge-success">مسكَّن</span>
                         ` : `
                           <span class="node-person subtle">— شاغر —</span>
@@ -10000,7 +10026,7 @@ async function renderProjectStructureTab(proj, govIds){
                                   <span class="node-code nums">${esc(rev.code)}</span>
                                   <span class="node-role">مراجع</span>
                                   ${rev.individual_id ? `
-                                    <span class="node-person">${esc(rev.individuals?.full_name || '—')}</span>
+                                    <span class="node-person">${esc(rev.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(rev)}
                                     <span class="badge badge-success">مسكَّن</span>
                                   ` : `
                                     <span class="node-person subtle">— شاغر —</span>
@@ -10029,7 +10055,7 @@ async function renderProjectStructureTab(proj, govIds){
                                           <span class="node-code nums">${esc(res.code)}</span>
                                           <span class="node-role">باحث</span>
                                           ${res.individual_id ? `
-                                            <span class="node-person">${esc(res.individuals?.full_name || '—')}</span>
+                                            <span class="node-person">${esc(res.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(res)}
                                             <span class="badge badge-success">مسكَّن</span>
                                           ` : `
                                             <span class="node-person subtle">— شاغر —</span>
@@ -11663,6 +11689,10 @@ async function openQuickAssignModal(workerId){
   if(worker.status !== 'active'){
     return showToast('لا يمكن تسكين فرد غير نشط', 'danger');
   }
+  try{
+    const why=jobBlockReason((await jobFetchFields([workerId])).get(String(workerId)));
+    if(why) return showToast(`غير متاح للعمل الميداني (${why}). الاستثناء بقرار «متاح» من المشرف العام مع السبب.`, 'danger');
+  }catch(e){ console.warn('[job fields]',e.message); }
 
   let slots;
   try {
@@ -11862,6 +11892,11 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
     .eq('status', 'active')
     .neq('id', workerId)
     .limit(200);
+  let replacementsV19=candidates||[];
+  try{
+    const jf=await jobFetchFields(replacementsV19.map(c=>c.id));
+    replacementsV19=replacementsV19.filter(c=>!jobBlockReason(jf.get(String(c.id))));
+  }catch(e){ console.warn('[job fields]',e.message); }
 
   const modalHtml = `
     <div class="modal-box">
@@ -11894,7 +11929,7 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
         <label>الفرد البديل</label>
         <select id="dp_replacement">
           <option value="">— اختر —</option>
-          ${(candidates||[]).map(c=>`<option value="${c.id}">${esc(c.full_name)} (${esc(c.username||'')})</option>`).join('')}
+          ${replacementsV19.map(c=>`<option value="${c.id}">${esc(c.full_name)} (${esc(c.username||'')})</option>`).join('')}
         </select>
         <div class="subtle" style="margin-top:4px;">هياخد نفس كود الهيكل، وهتتحول له الوحدات غير المنجزة فقط.</div>
       </div>
@@ -12270,6 +12305,10 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
     if(mediaUploaded) parts.push(`تم رفع ${mediaUploaded} ملف`);
 
     showToast('✅ ' + parts.join(' · '), 'success');
+    if(jobChanged || ovrChanged || changes.contract_type){
+      const seated=(await loadBlockedSeatedV19(null)).filter(x=>String(x.individual_id)===String(workerId));
+      if(seated.length) showToast(`⚠️ ${seated[0].full_name} أصبح غير متاح للميدان وما زال متسكنًا: ${seated.map(x=>`كود ${x.slot_code} — ${x.project_name}`).join('، ')}. راجع التسكين.`, 'danger');
+    }
     route();
   } catch(err) {
     showToast(err.message, 'danger');
