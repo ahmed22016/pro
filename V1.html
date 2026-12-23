@@ -2815,7 +2815,8 @@ const JOB_GROUPS={
 };
 const JOB_POSITION_GROUPS=[
   {t:'الوظائف الميدانية',items:{field_reviewer:'مراجع ميداني',field_researcher:'باحث ميداني',office_followup:'مسؤول متابعة المكتب',
-    central_followup:'مسؤول متابعة الإدارة المركزية',admin_unit_head:'مسؤول الوحدة الإدارية',custodian:'أمين عهدة'}},
+    central_followup:'مسؤول متابعة الإدارة المركزية',admin_unit_head:'مسؤول الوحدة الإدارية',custodian:'أمين عهدة',
+    network_staff:'موظف شبكة',public_service:'خدمة عامة',seconded:'منتدب',temp_labor:'عمالة مؤقتة'}},
   {t:'الوظائف الإدارية',items:{section_head:'رئيس قسم',dept_manager:'مدير إدارة',general_manager:'مدير عام',
     central_head:'رئيس إدارة مركزية',sector_head:'رئيس قطاع',driver:'سائق',auxiliary:'خدمات معاونة',other:'أخرى'}}
 ];
@@ -6650,7 +6651,7 @@ function openAddIndividualModal(){
   if(!canCreateWorker()) return showToast('غير مصرح لك بإضافة مشتغلين', 'danger');
   const isOffice = profile.role === 'office';
   const myGovId = isOffice ? (myGovIds()[0] || '') : '';
-  const QUAL_TYPES = ['مؤهل متوسط','مؤهل فوق متوسط','مؤهل عالي','دبلوم عالي','ماجستير','دكتوراه'];
+  const QUAL_TYPES = ['أقل من المتوسط','مؤهل متوسط','مؤهل فوق متوسط','مؤهل عالي','دبلوم عالي','ماجستير','دكتوراه'];
 
   const modalHtml = `
     <div class="modal-box modal-xl">
@@ -11035,7 +11036,7 @@ function downloadWorkersTemplate__impl(){
     {الحقل:'المحافظة', ملاحظة:'مطلوبة فقط عند إضافة مشتغل جديد؛ لا تُغيَّر بالاستيراد لمشتغل موجود (يلزم طلب نقل)'},
     {الحقل:'النوع', ملاحظة:'ذكر / أنثى'},
     {الحقل:'نوع التعاقد', ملاحظة:'موظف داخلي / استعانة داخل الجهاز / خارج الجهاز'},
-    {الحقل:'نوع المؤهل', ملاحظة:'مؤهل متوسط / مؤهل فوق متوسط / مؤهل عالي / دبلوم عالي / ماجستير / دكتوراه'},
+    {الحقل:'نوع المؤهل', ملاحظة:'أقل من المتوسط / مؤهل متوسط / مؤهل فوق متوسط / مؤهل عالي / دبلوم عالي / ماجستير / دكتوراه'},
     {الحقل:'حقول نعم/لا', ملاحظة:'اكتب "نعم" أو "لا" فقط، واتركه فارغًا لو غير معروف'},
     {الحقل:'المجموعة الوظيفية', ملاحظة:'للموظف الداخلي فقط: '+Object.values(JOB_GROUPS).map(g=>g.t).join(' / ')},
     {الحقل:'المستوى الوظيفي', ملاحظة:'التخصصية: '+JOB_GROUPS.specialized.lv.join('، ')+' — الفنية/الكتابية: '+JOB_GROUPS.technical.lv.join('، ')+' — الحرفية والخدمة المعاونة: '+JOB_GROUPS.craft.lv.join('، ')},
@@ -12187,7 +12188,7 @@ async function openEditWorkerRequest(workerId){
         <div class="field"><label>نوع المؤهل</label>
           <select id="ew_qual">
             <option value="">— اختر —</option>
-            ${['مؤهل متوسط','مؤهل فوق متوسط','مؤهل عالي','دبلوم عالي','ماجستير','دكتوراه']
+            ${['أقل من المتوسط','مؤهل متوسط','مؤهل فوق متوسط','مؤهل عالي','دبلوم عالي','ماجستير','دكتوراه']
               .map(q=>`<option value="${esc(q)}" ${w.qualification===q?'selected':''}>${esc(q)}</option>`).join('')}
           </select>
         </div>
