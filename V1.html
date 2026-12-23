@@ -2618,6 +2618,11 @@ function v11OpenApproval(kind,projectId,id){
 function v11InitNotificationPolling(){
   if(v11Notif.pollReady)return;
   v11Notif.pollReady=true;
+  /* V28: light notices check every 5 minutes; the heavier approvals refresh stays hourly. */
+  window.setInterval(async()=>{
+    if(!profile||document.visibilityState!=='visible') return;
+    await v1LoadInfo(); if(!v11Notif.open) renderHeaderNavigationRC1K();
+  },300000);
   window.setInterval(()=>{
     if(profile&&document.visibilityState==='visible'&&Date.now()-v11Notif.lastRefresh>=3540000){
       refreshPendingCounts();
@@ -4833,11 +4838,22 @@ function returnToProjectRC1K(tab='overview'){
   route();
 }
 
+/* V28: re-read the current page from the server without leaving it or logging out. */
+async function refreshPageV28(btn){
+  if(btn){ btn.disabled=true; btn.textContent='⏳ جارِ التحديث'; }
+  c12023ClearCache();
+  state.activeWorkerCache=null;
+  if(state.tab==='project-detail') state.activeProjectCache=null;
+  try{ await Promise.all([route(),refreshPendingCounts()]); showToast('تم تحديث البيانات','success'); }
+  catch(e){ showToast(e.message,'danger'); }
+  finally{ renderHeaderNavigationRC1K(); }
+}
 function renderHeaderNavigationRC1K(){
   const el=document.getElementById('headerActions');
   if(!el) return;
 
   const buttons=[];
+  if(state.tab!=='project-create') buttons.push('<button class="btn btn-outline btn-sm" id="refreshPageV28" title="تحديث بيانات الصفحة" onclick="refreshPageV28(this)">🔄 تحديث</button>');
 
   if(state.tab==='project-detail'){
     if(state.projectTab && state.projectTab!=='overview'){
@@ -7159,6 +7175,7 @@ function searchableSelectV20(sel,hintV23='اكتب جزءًا من الاسم ل
     act=words.length&&items.length?0:-1;
     list.innerHTML=items.length?items.map((o,i)=>`<div role="option" id="${uid}_${i}" data-i="${i}" style="padding:9px 12px;cursor:pointer;border-bottom:1px solid #eef2f6;">${esc(label(o))}</div>`).join('')
       :'<div class="subtle" style="padding:10px 12px;">لا توجد نتيجة مطابقة</div>';
+    if(!items.length&&words.length&&sel._whyV28) sel._whyV28(inp.value,list,()=>open&&!items.length);
     mark();
   }
   function show(all){ if(inp.disabled) return; open=true; list.style.display='block'; inp.setAttribute('aria-expanded','true'); draw(all); }
@@ -7176,6 +7193,34 @@ function searchableSelectV20(sel,hintV23='اكتب جزءًا من الاسم ل
   list.addEventListener('mousedown',e=>{ e.preventDefault(); const el=e.target.closest('[data-i]'); if(el) pick(items[+el.dataset.i]); });
   new MutationObserver(sync).observe(sel,{childList:true,attributes:true,attributeFilter:['disabled']});
   sync();
+}
+
+/* V28: keep the seating list fresh and explain why a typed worker is not in it. */
+function candidateToolsV28(prefix,slotId,refresh){
+  const sel=document.getElementById(prefix+'_individual')||document.getElementById(prefix+'Individual'); if(!sel) return;
+  const val=(a,b)=>(document.getElementById(prefix+a)||document.getElementById(prefix+b))?.value||null;
+  const inp=sel.nextElementSibling?.querySelector('input'); let last=Date.now(),timer=0,seq=0;
+  const run=async()=>{ last=Date.now(); await refresh(); };
+  const b=document.createElement('button'); b.type='button'; b.className='btn btn-outline btn-sm'; b.style.marginTop='6px'; b.textContent='🔄 تحديث القائمة';
+  b.onmousedown=e=>e.preventDefault(); /* keep the open list from collapsing under the pointer */
+  b.onclick=async()=>{ b.disabled=true; try{ await run(); }finally{ b.disabled=false; } };
+  sel.closest('.field').append(b);
+  const back=()=>{
+    if(!document.contains(sel)) return document.removeEventListener('visibilitychange',back);
+    if(document.visibilityState==='visible'&&!sel.value&&!inp?.value&&Date.now()-last>10000) run();
+  };
+  document.addEventListener('visibilitychange',back);
+  sel._whyV28=(text,list,still)=>{
+    const id=slotId(); clearTimeout(timer); const my=++seq;
+    if(!id||text.trim().length<3) return;
+    timer=setTimeout(async()=>{
+      try{
+        const rows=await callRPC('why_not_candidate_v28',{p_slot_id:id,p_start:val('_start','Start'),p_end:val('_end','End'),p_name:text})||[];
+        if(my!==seq||!still()) return;
+        list.innerHTML='<div style="padding:10px 12px;">'+(rows.length?rows.map(x=>`<div style="margin-bottom:6px;"><b>${esc(x.full_name)}</b><div class="subtle">${esc(x.reason?'السبب: '+x.reason:'أصبح متاحًا الآن، اضغط «تحديث القائمة»')}</div></div>`).join(''):'<span class="subtle">الاسم غير مسجل في نطاقك</span>')+'</div>';
+      }catch(e){ console.warn(e.message); }
+    },450);
+  };
 }
 
 function setPendingAssignmentConflict(draft){
@@ -7430,6 +7475,7 @@ async function openCreateAssignmentModal(){
 
   showModal('createAssignModal',modalHtml);
   searchableSelectV20(document.getElementById('assignIndividual'));
+  candidateToolsV28('assign',()=>document.getElementById('assignSlot')?.value,refreshMainAssignmentCandidates);
 }
 
 function onSlotChange(){
@@ -10415,6 +10461,7 @@ async function openAssignToSlotModal(slotId){
 
   showModal('assignToSlotModal',modalHtml);
   searchableSelectV20(document.getElementById('asgn_individual'));
+  candidateToolsV28('asgn',()=>slotId,()=>refreshSlotAssignmentCandidates(slotId));
   await refreshSlotAssignmentCandidates(slotId);
 }
 
@@ -14311,8 +14358,9 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
 }
 
 async function submitWorkforceRuleRC1J(projectId,planId=null){
+  /* V27: when editing, the governorate is a hidden input, which :checked never matches. */
   const govIds=Array.from(
-    document.querySelectorAll('.wr-gov:checked')
+    document.querySelectorAll('.wr-gov:checked, input[type="hidden"].wr-gov')
   ).map(x=>Number(x.value)).filter(Boolean);
 
   const role=document.getElementById('wr_role')?.value;
