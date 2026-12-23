@@ -2793,17 +2793,25 @@ function roleIcon(r){
   }[r] || '👤';
 }
 
+/* V25: contract types added beside internal / external / outsourced. Paid by national ID on their own sheets. */
+const EXTRA_CONTRACTS_V25={temp_labor:'عمالة مؤقتة',public_service:'خدمة عامة'};
+const CONTRACT_KEYS_V25=['internal','external','outsourced',...Object.keys(EXTRA_CONTRACTS_V25)];
+function extraContractOptionsV25(sel=''){
+  return Object.entries(EXTRA_CONTRACTS_V25).map(([k,v])=>`<option value="${k}" ${sel===k?'selected':''}>${v}</option>`).join('');
+}
 function contractAr(t){
   return {
     internal:'موظف داخلي',
     outsourced:'استعانة',
-    external:'خارج الجهاز'
+    external:'خارج الجهاز',
+    ...EXTRA_CONTRACTS_V25
   }[t] || t || '—';
 }
 
 function contractBadge(t){
   if(t === 'internal') return '<span class="badge badge-success">موظف داخلي</span>';
   if(t === 'outsourced') return '<span class="badge badge-amber">استعانة</span>';
+  if(EXTRA_CONTRACTS_V25[t]) return `<span class="badge badge-info">${EXTRA_CONTRACTS_V25[t]}</span>`;
   return '<span class="badge badge-muted">خارج الجهاز</span>';
 }
 
@@ -2816,7 +2824,7 @@ const JOB_GROUPS={
 const JOB_POSITION_GROUPS=[
   {t:'الوظائف الميدانية',items:{field_reviewer:'مراجع ميداني',field_researcher:'باحث ميداني',office_followup:'مسؤول متابعة المكتب',
     central_followup:'مسؤول متابعة الإدارة المركزية',admin_unit_head:'مسؤول الوحدة الإدارية',custodian:'أمين عهدة',
-    network_staff:'موظف شبكة',public_service:'خدمة عامة',seconded:'منتدب',temp_labor:'عمالة مؤقتة'}},
+    network_staff:'موظف شبكة',seconded:'منتدب'}},
   {t:'الوظائف الإدارية',items:{section_head:'رئيس قسم',dept_manager:'مدير إدارة',general_manager:'مدير عام',
     central_head:'رئيس إدارة مركزية',sector_head:'رئيس قطاع',driver:'سائق',auxiliary:'خدمات معاونة',other:'أخرى'}}
 ];
@@ -5461,6 +5469,7 @@ ${isAdmin()?`          <button class="filter-pill ${state.workerFilter==='archiv
             <option value="internal" ${state.workerTypeFilter==='internal'?'selected':''}>موظف داخلي</option>
             <option value="outsourced" ${state.workerTypeFilter==='outsourced'?'selected':''}>استعانة</option>
             <option value="external" ${state.workerTypeFilter==='external'?'selected':''}>خارج الجهاز</option>
+            ${extraContractOptionsV25(state.workerTypeFilter)}
           </select>
 
           <select class="filter-select" onchange="setWorkerFieldFilter(this.value)">
@@ -6700,6 +6709,7 @@ function openAddIndividualModal(){
             <option value="internal">موظف داخلي</option>
             <option value="outsourced">استعانة</option>
             <option value="external">خارج الجهاز</option>
+            ${extraContractOptionsV25()}
           </select>
         </div>
 
@@ -10967,9 +10977,11 @@ function contractFromDisplay(v){
   if(n==='موظف داخلي' || n==='internal') return 'internal';
   if(n==='استعانة داخل الجهاز' || n==='استعانة' || n==='outsourced') return 'outsourced';
   if(n==='خارج الجهاز' || n==='external') return 'external';
+  const x=Object.entries(EXTRA_CONTRACTS_V25).find(([k,t])=>k===n||jobNorm(t)===jobNorm(v));
+  if(x) return x[0];
   return null;
 }
-function contractToDisplay(v){ return {internal:'موظف داخلي',outsourced:'استعانة داخل الجهاز',external:'خارج الجهاز'}[v] || '—'; }
+function contractToDisplay(v){ return {internal:'موظف داخلي',outsourced:'استعانة داخل الجهاز',external:'خارج الجهاز',...EXTRA_CONTRACTS_V25}[v] || '—'; }
 const STATUS_VALUES = ['pending','active','inactive','rejected','archived'];
 function statusFromDisplay(v){
   const n = normalizeAr(v);
@@ -11035,7 +11047,7 @@ function downloadWorkersTemplate__impl(){
     {الحقل:'الرقم القومي', ملاحظة:'مطلوب دائمًا — يُستخدم لمطابقة السجل الموجود أو إضافة جديد'},
     {الحقل:'المحافظة', ملاحظة:'مطلوبة فقط عند إضافة مشتغل جديد؛ لا تُغيَّر بالاستيراد لمشتغل موجود (يلزم طلب نقل)'},
     {الحقل:'النوع', ملاحظة:'ذكر / أنثى'},
-    {الحقل:'نوع التعاقد', ملاحظة:'موظف داخلي / استعانة داخل الجهاز / خارج الجهاز'},
+    {الحقل:'نوع التعاقد', ملاحظة:'موظف داخلي / استعانة داخل الجهاز / خارج الجهاز / عمالة مؤقتة / خدمة عامة'},
     {الحقل:'نوع المؤهل', ملاحظة:'أقل من المتوسط / مؤهل متوسط / مؤهل فوق متوسط / مؤهل عالي / دبلوم عالي / ماجستير / دكتوراه'},
     {الحقل:'حقول نعم/لا', ملاحظة:'اكتب "نعم" أو "لا" فقط، واتركه فارغًا لو غير معروف'},
     {الحقل:'المجموعة الوظيفية', ملاحظة:'للموظف الداخلي فقط: '+Object.values(JOB_GROUPS).map(g=>g.t).join(' / ')},
@@ -12176,6 +12188,7 @@ async function openEditWorkerRequest(workerId){
             <option value="internal" ${w.contract_type==='internal'?'selected':''}>موظف داخلي</option>
             <option value="outsourced" ${w.contract_type==='outsourced'?'selected':''}>استعانة داخل الجهاز</option>
             <option value="external" ${w.contract_type==='external'?'selected':''}>خارج الجهاز</option>
+            ${extraContractOptionsV25(w.contract_type)}
           </select>
         </div>
         <div class="field"><label>الرقم الكودي (للموظف الداخلي)</label><input id="ew_empcode" value="${esc(w.internal_employee_code||'')}"></div>
@@ -13490,7 +13503,7 @@ async function saveProjectBadgeSettings(projectId,btn){
 function v11CanManageFinance(){ return !!state.currentProjectCanManage; }
 function v11CanOperate(){ return !!state.currentProjectCanOperate; }
 function v11Money(v){ return `${fmtNum(Number(v || 0))} ج.م`; }
-function v11ContractLabel(t){ return {internal:'داخلي',external:'خارجي',outsourced:'استعانة'}[t] || t || '—'; }
+function v11ContractLabel(t){ return {internal:'داخلي',external:'خارجي',outsourced:'استعانة',...EXTRA_CONTRACTS_V25}[t] || t || '—'; }
 function v11TrainingRoleAr(r){ return {trainee:'متدرب',trainer:'مدرب',coordinator:'منسق تدريب',supervisor:'مشرف تدريب'}[r] || r; }
 function v11IncidentStatusAr(s){
   return {reported:'مسجل',under_review:'تحت المراجعة',confirmed:'مثبت',rejected:'مرفوض',cancelled:'ملغى'}[s] || s;
@@ -13997,6 +14010,7 @@ function workforceContractsArRC1F(values){
   if(v.includes('internal')) labels.push('داخلي');
   if(v.includes('external')) labels.push('خارج الجهاز');
   if(v.includes('outsourced')) labels.push('استعانة');
+  for(const [k,t] of Object.entries(EXTRA_CONTRACTS_V25)) if(v.includes(k)) labels.push(t);
   return labels.length?labels.join(' + '):'—';
 }
 
@@ -14140,7 +14154,7 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
     ]);
 
     const r=planId?(rules||[]).find(x=>x.plan_id===planId):null;
-    const contracts=r?.allowed_contract_types||['internal','external','outsourced'];
+    const contracts=r?.allowed_contract_types||CONTRACT_KEYS_V25;
     const genders=r?.allowed_genders||['m','f'];
     const allowOutside=!!r?.allow_outside_governorate_researchers;
 
@@ -14240,7 +14254,8 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
             ${[
               ['internal','موظف داخلي'],
               ['external','خارج الجهاز'],
-              ['outsourced','استعانة']
+              ['outsourced','استعانة'],
+              ...Object.entries(EXTRA_CONTRACTS_V25)
             ].map(([val,label])=>`
               <label style="display:flex;align-items:center;gap:8px;margin:9px 0;">
                 <input type="checkbox" class="wr-contract"
@@ -17268,7 +17283,8 @@ async function printTrainingDocsV11(eventId){
     const typeLabel={
       internal:'العاملون الداخليون',
       external:'العاملون الخارجيون',
-      outsourced:'الاستعانة'
+      outsourced:'الاستعانة',
+      ...EXTRA_CONTRACTS_V25
     };
 
     const sections=docs.map(d=>{
@@ -17933,7 +17949,8 @@ function financeQ2EmployeeTypeAr(v){
   return {
     internal:'داخلي',
     external:'خارجي',
-    outsourced:'استعانة'
+    outsourced:'استعانة',
+    ...EXTRA_CONTRACTS_V25
   }[v]||v||'—';
 }
 
@@ -18032,7 +18049,7 @@ async function syncTrainingBatchSheetsQ2(batch,eventId){
     (docs||[]).map(d=>[String(d.employee_type),d])
   );
 
-  const types=['internal','external','outsourced'];
+  const types=CONTRACT_KEYS_V25;
   const syncedSheets=[];
 
   for(const employeeType of types){
@@ -18046,6 +18063,7 @@ async function syncTrainingBatchSheetsQ2(batch,eventId){
       .maybeSingle();
 
     if(sheetFindErr) throw sheetFindErr;
+    if(!doc && !existingSheet && EXTRA_CONTRACTS_V25[employeeType]) continue;
 
     const people=Number(doc?.total_people||0);
     const amount=Number(doc?.total_amount||0);
@@ -18251,7 +18269,7 @@ async function financeQ2LoadBatchSheets(batchId){
     });
   }
 
-  const order={internal:1,external:2,outsourced:3};
+  const order={internal:1,external:2,outsourced:3,temp_labor:4,public_service:5};
 
   result.sort(
     (a,b)=>(order[a.employee_type]||99)-(order[b.employee_type]||99)
@@ -19752,6 +19770,7 @@ function financeQ2DRenderBuilder(batch){
             <option value="">الكل</option>
             <option value="internal" ${financeQ2D.contract==='internal'?'selected':''}>داخلي</option>
             <option value="external" ${financeQ2D.contract==='external'?'selected':''}>خارجي</option>
+            ${extraContractOptionsV25(financeQ2D.contract)}
             <option value="outsourced" ${financeQ2D.contract==='outsourced'?'selected':''}>استعانة</option>
           </select>
         </div>
@@ -19885,8 +19904,8 @@ function financeQ2DRenderBuilder(batch){
   renderFinanceQ2DWorkerGrid();
 }
 
-async function financeQ2DEnsureSheets(batch){
-  const types=['internal','external','outsourced'];
+async function financeQ2DEnsureSheets(batch,needed=[]){
+  const types=CONTRACT_KEYS_V25;
   const result=[];
 
   for(const type of types){
@@ -19903,6 +19922,9 @@ async function financeQ2DEnsureSheets(batch){
       result.push(existing);
       continue;
     }
+
+    /* The added types get a sheet only when the batch really has such people. */
+    if(EXTRA_CONTRACTS_V25[type] && !needed.includes(type)) continue;
 
     const {data,error}=await sb
       .from('project_payment_batch_sheets_v11')
@@ -20016,7 +20038,7 @@ async function financeQ2DSaveBatch(batchId){
     .filter(r=>financeQ2D.selected.has(String(r.individual_id)));
 
   try{
-    const sheets=await financeQ2DEnsureSheets(batch);
+    const sheets=await financeQ2DEnsureSheets(batch,selected.map(r=>r.contract_type));
     const sheetMap=new Map(
       sheets.map(s=>[String(s.employee_type),s])
     );
@@ -20079,7 +20101,7 @@ async function financeQ2DSaveBatch(batchId){
         continue;
       }
 
-      if(!['internal','external','outsourced'].includes(r.contract_type)){
+      if(!CONTRACT_KEYS_V25.includes(r.contract_type)){
         throw new Error(
           `نوع التعاقد غير محدد للمشتغل ${r.full_name}`
         );
@@ -20694,7 +20716,7 @@ const FIN_OV_CATS=[
   ['field','🟦','استحقاقات الميدان'],
   ['admin','🟫','المكافآت الإدارية']
 ];
-const FIN_OV_CONTRACTS=[['internal','داخلي'],['external','خارجي'],['outsourced','استعانة']];
+const FIN_OV_CONTRACTS=[['internal','داخلي'],['external','خارجي'],['outsourced','استعانة'],...Object.entries(EXTRA_CONTRACTS_V25)];
 
 const FIN_FIELD_ROLES=['researcher','reviewer','supervisor','coordinator'];
 function finRoleAr(r){
@@ -23803,7 +23825,7 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
 
     if(batchErr) throw batchErr;
 
-    const sheets=await financeQ2DEnsureSheets(batch);
+    const sheets=await financeQ2DEnsureSheets(batch,selected.map(r=>r.contract_type));
     const sheetMap=new Map(
       sheets.map(s=>[String(s.employee_type),s])
     );
@@ -23811,7 +23833,7 @@ async function financeQ2FCreateFinalSettlementBatch(projectId){
     const payloads=[];
 
     for(const r of selected){
-      if(!['internal','external','outsourced'].includes(r.contract_type)){
+      if(!CONTRACT_KEYS_V25.includes(r.contract_type)){
         throw new Error(
           `نوع التعاقد غير محدد للمشتغل ${r.full_name}`
         );
@@ -25465,7 +25487,7 @@ async function saveFinanceAdminPersonQ2E(batchId){
   const c=financeQ2E.selectedCandidate;
   if(!c) return showToast('اختر المشتغل أولًا','danger');
 
-  if(!['internal','external','outsourced'].includes(c.contract_type)){
+  if(!CONTRACT_KEYS_V25.includes(c.contract_type)){
     return showToast('نوع التعاقد غير محدد لهذا المشتغل','danger');
   }
 
@@ -25490,7 +25512,7 @@ async function saveFinanceAdminPersonQ2E(batchId){
     : financeQ2EAdminRoleAr(role);
 
   try{
-    await financeQ2DEnsureSheets(batch);
+    await financeQ2DEnsureSheets(batch,[c.contract_type]);
 
     const {data:sheet,error:sheetErr}=await sb
       .from('project_payment_batch_sheets_v11')
@@ -25618,7 +25640,9 @@ function financeQ2D2DocPrefix(employeeType){
   return {
     internal:'INT',
     external:'EXT',
-    outsourced:'OUT'
+    outsourced:'OUT',
+    temp_labor:'TMP',
+    public_service:'PUB'
   }[employeeType]||'GEN';
 }
 
@@ -26710,8 +26734,8 @@ async function openPaymentBatchWorkspaceQ1(batchId){
 
         ${b.batch_type==='training_reward'?`
           <div class="notice-box">
-            مكافأة التدريب مقسمة إلى ثلاثة كشوف مستقلة:
-            <strong>داخلي / خارجي / استعانة</strong>.
+            مكافأة التدريب مقسمة إلى كشوف مستقلة حسب نوع التعاقد:
+            <strong>داخلي / خارجي / استعانة / عمالة مؤقتة / خدمة عامة</strong>.
             الصرف يتم لكل كشف بصورة مستقلة.
           </div>
         `:b.batch_type==='final_settlement'?`
@@ -26798,7 +26822,7 @@ async function openPaymentBatchWorkspaceQ1(batchId){
           <div>
             <h3 style="margin:0;">📄 كشوف الدفعة حسب نوع التعاقد</h3>
             <div class="subtle">
-              داخلي / خارجي / استعانة — كل كشف مستقل في المعالجة والصرف.
+              داخلي / خارجي / استعانة / عمالة مؤقتة / خدمة عامة — كل كشف مستقل في المعالجة والصرف.
             </div>
           </div>
         </div>
@@ -32495,8 +32519,8 @@ window.gdAccessV1For = window.gdAccessV1For || null;
 var GB = {
   view: 'list', batchId: null,
   kinds: {incentive:'حافز', special_reward:'مكافأة خاصة', allowance:'بدل', extra_effort:'جهود غير عادية', other:'أخرى'},
-  types: {internal:'داخلي', external:'خارجي', outsourced:'استعانة'},
-  typeCode: {internal:'INT', external:'EXT', outsourced:'OUT'},
+  types: {internal:'داخلي', external:'خارجي', outsourced:'استعانة', temp_labor:'عمالة مؤقتة', public_service:'خدمة عامة'},
+  typeCode: {internal:'INT', external:'EXT', outsourced:'OUT', temp_labor:'TMP', public_service:'PUB'},
   calc: {fixed:'مبلغ ثابت', percent:'نسبة من أساس', reversal:'قيد عكسي'},
   status: {draft:['مسودة','badge-muted'], review:['قيد المراجعة','badge-amber'], approved:['معتمدة','badge-info'],
            issued:['صادرة — بانتظار الصرف','badge-navy'], paid:['مصروفة','badge-success'], cancelled:['ملغاة','badge-danger']},
