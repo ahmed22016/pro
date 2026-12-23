@@ -5344,21 +5344,24 @@ async function renderWorkers(){
   showLoading('content', 'جارِ تحميل المشتغلين...');
 
   try {
-    const { data: workers, error } = await fetchAllPagedV11((o)=>visibleWorkerQuery(sb.from('v_workers_registry').select('*',o)).order('created_at',{ascending:false}).order('id'));
+    /* V29: the four reads do not depend on each other, so they travel together. */
+    const [{ data: workers, error }, { data: projects }, currentAll, jobResV29] = await Promise.all([
+      fetchAllPagedV11((o)=>visibleWorkerQuery(sb.from('v_workers_registry').select('*',o)).order('created_at',{ascending:false}).order('id')),
+      projectQueryC15(sb.from('projects').select('id, name')).order('name'),
+      fetchAllPagedV11(o => sb.from('assignments')
+        .select('id,individual_id,project_id,status,start_date,end_date,projects!inner(status,start_date,end_date)',o)
+        .eq('status','active').eq('projects.status','active').order('id')),
+      jobFetchFields().then(map=>({map}),err=>({err}))
+    ]);
 
     if(error) throw error;
 
-    const { data: projects } = await projectQueryC15(sb.from('projects').select('id, name')).order('name');
-
-    const current = (workers || []).some(w => w.status !== 'archived')
-      ? await fetchAllPagedV11(o => sb.from('assignments')
-          .select('id,individual_id,project_id,status,start_date,end_date,projects!inner(status,start_date,end_date)',o)
-          .eq('status','active').eq('projects.status','active').order('id'))
-      : {data:[],error:null};
+    const current = (workers || []).some(w => w.status !== 'archived') ? currentAll : {data:[],error:null};
     _workerAssignmentsToday = current.error ? null : current.data;
     _workersAllCache = workers || [];
     try {
-      const jf = await jobFetchFields();
+      if(jobResV29.err) throw jobResV29.err;
+      const jf = jobResV29.map;
       for(const w of _workersAllCache){
         const x = jf.get(String(w.id));
         if(x) Object.assign(w, {job_group:x.job_group, job_level:x.job_level, admin_position:x.admin_position,
@@ -12215,6 +12218,7 @@ async function openEditWorkerRequest(workerId){
       <div class="modal-section">البيانات الأساسية</div>
       <div class="form-row">
         <div class="field"><label>الاسم بالكامل</label><input id="ew_name" value="${esc(w.full_name||'')}"></div>
+        ${isAdminUser?`<div class="field"><label>الرقم القومي * <span class="subtle">(للمشرف العام فقط)</span></label><input id="ew_nid" class="nums" dir="ltr" inputmode="numeric" maxlength="14" autocomplete="off" value="${esc(w.national_id||'')}"></div>`:''}
         <div class="field"><label>النوع</label>
           <select id="ew_gender">
             <option value="">غير محدد</option>
@@ -12341,6 +12345,19 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
     interview_notes: document.getElementById('ew_notes').value.trim()
   };
 
+  /* V29: correcting the national ID. The server also restricts it to the admin, checks the format and duplicates, and logs it. */
+  const nidInput = isAdminUser ? document.getElementById('ew_nid') : null;
+  let nidChanged = false;
+  if(nidInput){
+    const nid = nidInput.value.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s/g,'');
+    nidChanged = nid !== String(o.national_id||'');
+    if(nidChanged){
+      if(!isValidNationalId(nid)) return showToast('الرقم القومي غير صحيح: 14 رقمًا، ويبدأ بـ 2 أو 3، وتاريخ الميلاد وكود المحافظة سليمان','danger');
+      if(!confirm(`تعديل الرقم القومي للمشتغل «${o.full_name||''}»\nمن: ${o.national_id||'—'}\nإلى: ${nid}\n\nراجع الرقم مع البطاقة. هل تؤكد التعديل؟`)) return;
+      form.national_id = nid;
+    }
+  }
+
   const changes = {};
   for(const key of Object.keys(form)){
     const newVal = form[key];
@@ -12430,6 +12447,10 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
     if(mediaUploaded) parts.push(`تم رفع ${mediaUploaded} ملف`);
 
     showToast('✅ ' + parts.join(' · '), 'success');
+    if(nidChanged){
+      const acc = await callRPC('get_worker_account_status_v1',{p_individual_id:workerId}).catch(()=>null);
+      if(acc?.has_account) showToast('⚠️ حساب بوابة المشتغل ما زال بالرقم القومي القديم، والدخول يكون به','warning');
+    }
     if(jobChanged || ovrChanged || changes.contract_type){
       const seated=(await loadBlockedSeatedV19(null)).filter(x=>String(x.individual_id)===String(workerId));
       if(seated.length) showToast(`⚠️ ${seated[0].full_name} أصبح غير متاح للميدان وما زال متسكنًا: ${seated.map(x=>`كود ${x.slot_code} — ${x.project_name}`).join('، ')}. راجع التسكين.`, 'danger');
@@ -14437,16 +14458,12 @@ async function submitWorkforceRuleRC1J(projectId,planId=null){
 // C1.22.4: single authoritative source for execution status counts.
 // The project summary view can lag behind or exclude cycles, so do not treat
 // absent view fields as zero when active researcher reports contain balances.
-async function c1224ExecutionCounts(proj){
+async function c1224ExecutionCounts(proj,once=loadOnceV29()){
   const cycleId=executionCycleIdRC1O(proj);
   if(proj?.project_mode==='recurring' && !cycleId){
     throw new Error('اختر دورة التشغيل أولًا لعرض أرصدة حالات الاستمارات');
   }
-  const rows=await callRPC('get_field_execution_researcher_report_v11',{
-    p_project_id:proj.id,
-    p_cycle_id:cycleId,
-    p_governorate_id:null
-  });
+  const rows=await execReportOnceV29(once,proj.id,cycleId);
   if(!Array.isArray(rows))throw new Error('تعذر التحقق من أرصدة التنفيذ: استجابة غير متوقعة من الخادم');
   const keys=['target_count','full_count','partial_count','excluded_count','in_progress_count','not_started_count'];
   const result={};
@@ -14467,12 +14484,15 @@ async function renderProjectOverviewV11(proj, pg){
   if(c1202Restricted())return await c1202RenderLimitedOverview(proj,pg);
   const body = document.getElementById('projectBody');
   body.innerHTML = `<div class="empty-rich"><div class="icon"><span class="spinner"></span></div><h3>جارِ تحميل لوحة المشروع...</h3></div>`;
+  /* V29: the financial summary loads beside the indicators instead of after them. */
+  const once=loadOnceV29();
+  const finP=(async()=>finProjectSummary(proj,once))(); finP.catch(()=>{});
 
   try{
     const [
       execRes, qualityRes, ledgerRes, advancesRes, trainingRes, assignmentsRes, unitsRes
     ] = await Promise.all([
-      c1224ExecutionCounts(proj),
+      c1224ExecutionCounts(proj,once),
       fetchAllPagedSafeV11('quality_incidents','id,status,calculated_penalty',q=>q.eq('project_id',proj.id)),
       fetchAllPagedSafeV11('financial_ledger','amount,status',q=>q.eq('project_id',proj.id)),
       fetchAllPagedSafeV11('project_advances','amount,status',q=>q.eq('project_id',proj.id)),
@@ -14557,11 +14577,13 @@ async function renderProjectOverviewV11(proj, pg){
         </div>
       </div>
     `;
-    finProjectSummary(proj).then(sm=>{
+    finP.then(sm=>{
+      if(String(state.activeProjectId)!==String(proj.id)) return;
       const box=document.getElementById('ovFinanceSummary');
       if(box) box.innerHTML=`<h3>💰 الموقف المالي الحالي</h3>${finSummaryTableHtml(sm,proj)}`;
     }).catch(err=>{
       console.warn('[overview finance]',err?.message||err);
+      if(String(state.activeProjectId)!==String(proj.id)) return;
       const box=document.getElementById('ovFinanceSummary');
       if(!box) return;
       const fb=document.getElementById('ovFinanceFallback');
@@ -20807,12 +20829,15 @@ function finLineIsAdmin(l,slotRole){
   return !FIN_FIELD_JOBS.has(job);
 }
 
-async function finProjectSummary(proj){
-  const posRes=await finPosRes(proj.id,finCycleIdOf(proj));
-  if(posRes.error) throw posRes.error;
-  const enriched=await financeQ1EnrichOverviewRows(proj.id,posRes.data||[],finCycleIdOf(proj));
-  const batches=await financeQ1LoadBatches(proj.id);
-  const data=await finOvLoad(proj,enriched.rows||[],batches);
+async function finProjectSummary(proj,once=loadOnceV29()){
+  /* V29: positions, cycle map and batches start together; the order of the calculation is unchanged. */
+  const cycleId=finCycleIdOf(proj);
+  const mapP=cycleId?once('cycleMap|'+proj.id,()=>finCycleMap(proj.id)):Promise.resolve(null);
+  const rowsP=Promise.all([finPosRes(proj.id,cycleId),mapP]).then(async([posRes,map])=>{
+    if(posRes.error) throw posRes.error;
+    return (await financeQ1EnrichOverviewRows(proj.id,posRes.data||[],cycleId,map)).rows||[];
+  });
+  const data=await finOvLoad(proj,rowsP,financeQ1LoadBatches(proj.id),once);
   const field=data.workers.filter(w=>!w.is_admin);
   const sum=(rows,k)=>rows.reduce((a,w)=>a+Number(w[k]||0),0);
   return {
@@ -20868,15 +20893,35 @@ function finOvMoney(v){
   return fmtNum(Number(v||0));
 }
 
-async function finOvLoad(proj,pos,batches){
+/* pos and batches may be values or promises. Reads that need no batch number start at once. */
+async function finOvLoad(proj,pos,batches,once=loadOnceV29()){
   const cycleId=finCycleIdOf(proj);
-  const cycleMap=cycleId?await finCycleMap(proj.id):null;
+  const mapP=cycleId?once('cycleMap|'+proj.id,()=>finCycleMap(proj.id)):Promise.resolve(null);
+  const posP=Promise.resolve(pos); posP.catch(()=>{});
+  const freeP=Promise.all([
+    fetchAllPagedV11(o=>sb.from('project_advances')
+      .select('id,individual_id,amount,status',o)
+      .eq('project_id',proj.id)
+      .in('status',['paid','settled'])
+      .order('id')),
+    execReportOnceV29(once,proj.id,cycleId).catch(err=>{console.warn('[finance overview] execution report:',err?.message||err);return null;}),
+    finFactorsRes(proj.id,cycleId),
+    finRatesRes(proj.id,cycleId),
+    fetchAllPagedV11(o=>sb.from('assignments')
+      .select('id,individual_id',o).eq('project_id',proj.id).order('id')),
+    fetchAllPagedV11(o=>sb.from('financial_ledger')
+      .select('id,individual_id,amount,entry_type',o).eq('project_id',proj.id)
+      .in('entry_type',['fieldwork','transport']).in('status',['approved','posted','paid']).order('id'))
+  ]);
+  freeP.catch(()=>{});
+  let cycleMap;
+  [cycleMap,batches]=await Promise.all([mapP,batches]);
   const own=(kind,rows)=>cycleId?finInCycle(cycleMap,kind,rows,cycleId):rows;
   batches=own('batches',batches||[]);
   const ids=batches.map(b=>b.id).filter(Boolean);
   let lines=[],sheets=[],advances=[];
 
-  const [linesRes,sheetsRes,advRes,execRows,factorsRes,ratesRes,asgRes,fieldLedgerRes]=await Promise.all([
+  const [linesRes,sheetsRes,[advRes,execRows,factorsRes,ratesRes,asgRes,fieldLedgerRes]]=await Promise.all([
     ids.length
       ? fetchAllPagedV11(o=>sb.from('project_payment_batch_lines_v11')
           .select('id,batch_id,sheet_id,individual_id,amount,metadata,line_kind,contract_type_snapshot,role_snapshot,governorate_id,full_name_snapshot,national_id_snapshot,worker_code_snapshot,project_slot_code_snapshot,advance_record_id,payment_record_id',o)
@@ -20887,21 +20932,7 @@ async function finOvLoad(proj,pos,batches){
           .select('id,batch_id,employee_type,payment_status,total_amount,paid_amount',o)
           .in('batch_id',ids).order('id'))
       : Promise.resolve({data:[],error:null}),
-    fetchAllPagedV11(o=>sb.from('project_advances')
-      .select('id,individual_id,amount,status',o)
-      .eq('project_id',proj.id)
-      .in('status',['paid','settled'])
-      .order('id')),
-    callRPC('get_field_execution_researcher_report_v11',{
-      p_project_id:proj.id,p_cycle_id:cycleId,p_governorate_id:null
-    }).catch(err=>{console.warn('[finance overview] execution report:',err?.message||err);return null;}),
-    finFactorsRes(proj.id,cycleId),
-    finRatesRes(proj.id,cycleId),
-    fetchAllPagedV11(o=>sb.from('assignments')
-      .select('id,individual_id',o).eq('project_id',proj.id).order('id')),
-    fetchAllPagedV11(o=>sb.from('financial_ledger')
-      .select('id,individual_id,amount,entry_type',o).eq('project_id',proj.id)
-      .in('entry_type',['fieldwork','transport']).in('status',['approved','posted','paid']).order('id'))
+    freeP
   ]);
   if(linesRes.error) throw linesRes.error;
   if(sheetsRes.error) throw sheetsRes.error;
@@ -20920,7 +20951,7 @@ async function finOvLoad(proj,pos,batches){
     const m=l.entry_type==='transport'?transportLedger:fieldLedger;
     m.set(k,Number(m.get(k)||0)+Number(l.amount||0));
   }
-  return finOvCompute(pos,batches,lines,sheets,advances,live,fieldLedger,transportLedger);
+  return finOvCompute(await posP,batches,lines,sheets,advances,live,fieldLedger,transportLedger);
 }
 
 /* Weighted production priced at the researcher form price:
@@ -24272,8 +24303,20 @@ async function finPrices(projectId,cycleId){
   return {rates:saved?saved.role_rates_snapshot.map(x=>({...x,status:'active'})):(ra.data||[]),
     factors:savedFactors||fa.data||[],saved:!!saved,captured_at:saved?.captured_at||null};
 }
-async function finRatesRes(projectId,cycleId){ return {data:(await finPrices(projectId,cycleId)).rates,error:null}; }
-async function finFactorsRes(projectId,cycleId){ return {data:(await finPrices(projectId,cycleId)).factors,error:null}; }
+/* V29: rates and factors come from one read. Shared only while it is in flight; nothing financial is stored. */
+const finPricesInFlightV29=new Map();
+function finPricesSharedV29(projectId,cycleId){
+  const k=`${profile?.id||''}|${projectId}|${cycleId||''}`;
+  if(!finPricesInFlightV29.has(k)) finPricesInFlightV29.set(k,finPrices(projectId,cycleId).finally(()=>finPricesInFlightV29.delete(k)));
+  return finPricesInFlightV29.get(k);
+}
+async function finRatesRes(projectId,cycleId){ return {data:(await finPricesSharedV29(projectId,cycleId)).rates,error:null}; }
+async function finFactorsRes(projectId,cycleId){ return {data:(await finPricesSharedV29(projectId,cycleId)).factors,error:null}; }
+/* V29: within one screen load, each identical read is requested once. */
+function loadOnceV29(){ const m=new Map(); return (key,load)=>{ if(!m.has(key)) m.set(key,load()); return m.get(key); }; }
+function execReportOnceV29(once,projectId,cycleId){
+  return once(`exec|${projectId}|${cycleId||''}`,()=>callRPC('get_field_execution_researcher_report_v11',{p_project_id:projectId,p_cycle_id:cycleId,p_governorate_id:null}));
+}
 function finCycleNote(proj){
   const id=finCycleIdOf(proj);
   if(proj?.project_mode!=='recurring') return '';
