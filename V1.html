@@ -2836,6 +2836,29 @@ function jobBlockReason(w){
   if(w.job_group==='craft') r.push('المجموعة: الحرفية والخدمة المعاونة');
   return r.join('، ');
 }
+/* V19: seated workers whose job makes them unavailable for field work. Alert only — nobody is removed. */
+let blockedSeatedV19=new Map();
+async function loadBlockedSeatedV19(projectId){
+  try{
+    const rows=await callRPC('get_blocked_seated_v19',{p_project_id:projectId||null})||[];
+    blockedSeatedV19=new Map(rows.map(x=>[String(x.slot_id),x]));
+    return rows;
+  }catch(e){ console.warn('[blocked seated]',e.message); blockedSeatedV19=new Map(); return []; }
+}
+function blockedSeatedTagV19(slot){
+  const x=slot&&slot.individual_id&&blockedSeatedV19.get(String(slot.id));
+  return x?`<span class="badge badge-danger" title="${esc(x.block_reason)}">⛔ غير متاح للميدان</span>`:'';
+}
+function blockedSeatedBannerV19(rows){
+  if(!rows?.length) return '';
+  const roleAr={supervisor:'مشرف',reviewer:'مراجع',researcher:'باحث',coordinator:'منسق'};
+  return `<div class="card" id="blockedSeatedV19" role="alert" style="border-inline-start:4px solid var(--danger,#b3261e);">
+    <h3 style="margin:0 0 8px;">⛔ متسكنون غير متاحين للعمل الميداني (${rows.length})</h3>
+    <div class="subtle" style="margin-bottom:8px;">التسكين مستمر ولم يتغير. للإبقاء عليهم: سجّل قرار «متاح للعمل الميداني» مع السبب من بيانات المشتغل (المشرف العام)، أو استبدلهم.</div>
+    <div class="table-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>الدور</th><th>المحافظة</th><th>السبب</th></tr></thead><tbody>
+    ${rows.map(x=>`<tr><td class="nums">${esc(x.slot_code)}</td><td>${esc(x.full_name)}</td><td>${esc(roleAr[x.slot_role]||x.slot_role)}</td><td>${esc(govName(x.governorate_id))}</td><td>${esc(x.block_reason)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
 function jobFieldBadge(w){
   if(!w || w.contract_type!=='internal') return '';
   const why=jobBlockReason(w);
@@ -4366,6 +4389,7 @@ async function boot(){
     };
   })();
   
+  watchWritesV17(sb);
   const { data: { session: sessionData } } = await sb.auth.getSession();
 session = sessionData;
   
@@ -4593,7 +4617,7 @@ async function loadProfile(){
 
   if(state.tab==='dashboard'){
     // Use the existing per-user scoped read cache; route() consumes the same promise.
-    c12023ReadRpc('c120_dashboard',{}).catch(err=>
+    c12023ReadRpc('v1_dashboard_scope_v12',{p_project_id:null,p_governorate_id:null,p_project_status:'active'}).catch(err=>
       console.warn('[V11 fast] dashboard warm-up:',err.message));
   }
 
@@ -5184,7 +5208,7 @@ async function renderGovWorkersTab(gov){
                     <td class="nums subtle">${esc(w.national_id)}</td>
                     <td class="nums subtle text-left">${esc(w.phone || '—')}</td>
                     <td>${statusBadge(w.status)}</td>
-                    <td class="subtle">${esc(w.current_project_name || '—')}</td>
+                    <td class="subtle">${esc(w.current_project_name || '—')}${Number(w.active_assignments_count)>1?' <span class="badge badge-amber">🔗 مشروعين</span>':''}</td>
                     <td>
                       <button class="link-btn" onclick="event.stopPropagation(); openWorker(${jsa(w.id)})">
                         عرض
@@ -5553,7 +5577,7 @@ function renderWorkersResultsArea(){
                     </select>
                   ` : statusBadge(w.status)}
                 </td>
-                <td class="subtle">${esc(w.current_project_name || '—')}</td>
+                <td class="subtle">${esc(w.current_project_name || '—')}${Number(w.active_assignments_count)>1?' <span class="badge badge-amber">🔗 مشروعين</span>':''}</td>
                 <td class="nums subtle">${esc(w.slot_code || '—')}</td>
                 <td class="nums subtle text-left">${esc(w.phone || '—')}</td>
                 <td>
@@ -5712,7 +5736,7 @@ async function renderWorkerDetail(){
             ${w.username ? `اليوزر: <span class="nums">${esc(w.username)}</span> · ` : ''}
             ${statusBadge(w.status)}
             ${Number(w.active_assignments_count || 0) > 0
-              ? '<span class="badge badge-teal" style="margin-right:6px;">مسكّن حالياً</span>'
+              ? (Number(w.active_assignments_count)>1?`<span class="badge badge-amber" style="margin-right:6px;">🔗 مرتبط بـ ${fmtNum(w.active_assignments_count)} مشروع</span>`:'<span class="badge badge-teal" style="margin-right:6px;">مسكّن حالياً</span>')
               : (w.status === 'active'
                   ? '<span class="badge badge-success" style="margin-right:6px;">متاح للتسكين</span>'
                   : '')}
@@ -5733,6 +5757,9 @@ async function renderWorkerDetail(){
             <button class="btn btn-outline btn-sm" onclick="openTransferModal(${jsa(w.id)}, ${w.governorate_id})">
               🔄 نقل محافظة
             </button>
+          ` : ''}
+          ${['admin','project_manager','region','office'].includes(profile.role) && w.status === 'active' && Number(w.active_assignments_count || 0) === 1 ? `
+            <button class="btn btn-outline btn-sm" onclick="openDualRequestV23(${jsa(w.id)})">🔗 طلب ربط بمشروع إضافي</button>
           ` : ''}
           ${canQuickAssignWorker() && w.status === 'active' && Number(w.active_assignments_count || 0) === 0 ? `
             <button class="btn btn-amber btn-sm" onclick="openQuickAssignModal(${jsa(w.id)})">
@@ -7076,10 +7103,67 @@ function workerCandidateOptions(workers){
         ${i.username?' — '+esc(i.username):''}
         — ${contractAr(i.contract_type)}
         — ${i.gender==='f'?'أنثى':'ذكر'}
+        ${i.governorate_id?'— '+esc(govName(i.governorate_id)):''}
         ${i.is_eligible===false?` — غير مطابق: ${esc(i.ineligibility_reason||'')}`:''}
       </option>
     `).join('')}
   `;
+}
+
+/* V20: type-to-filter picker on top of a normal <select>. The select stays the source of truth. */
+function normArV20(v){
+  return String(v??'').toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه')
+    .replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s+/g,' ').trim();
+}
+function searchableSelectV20(sel,hintV23='اكتب جزءًا من الاسم للبحث ثم اختر'){
+  if(!sel||sel.dataset.searchV20) return;
+  sel.dataset.searchV20='1';
+  const uid='ssv20_'+Math.random().toString(36).slice(2,8);
+  const box=document.createElement('div'); box.style.cssText='position:relative;';
+  const inp=document.createElement('input'); inp.type='text'; inp.className='input'; inp.autocomplete='off'; inp.placeholder=hintV23;
+  inp.setAttribute('role','combobox'); inp.setAttribute('aria-autocomplete','list'); inp.setAttribute('aria-expanded','false'); inp.setAttribute('aria-controls',uid);
+  const lab=sel.closest('.field')?.querySelector('label'); inp.setAttribute('aria-label',(lab?.textContent||'المشتغل').replace('*','').trim());
+  const list=document.createElement('div'); list.id=uid; list.setAttribute('role','listbox');
+  list.style.cssText='display:none;margin-top:4px;max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;background:#fff;';
+  sel.style.display='none'; sel.after(box); box.append(inp,list);
+  let items=[],act=-1,open=false;
+  const label=o=>o.textContent.replace(/\s+/g,' ').trim();
+  const opts=()=>[...sel.options].filter(o=>o.value!=='');
+  function sync(){
+    const o=sel.selectedOptions[0], empty=[...sel.options].find(x=>x.value==='');
+    inp.disabled=sel.disabled;
+    if(!open) inp.value=o&&o.value!==''?label(o):'';
+    const n=opts().length;
+    inp.placeholder=n?`${hintV23} (${n})`:(empty?label(empty):'لا يوجد اختيارات');
+    if(open) draw();
+  }
+  function mark(){
+    [...list.querySelectorAll('[role=option]')].forEach((el,i)=>{const on=i===act;el.style.background=on?'#e3eef8':'';el.setAttribute('aria-selected',on?'true':'false');if(on){el.scrollIntoView?.({block:'nearest'});inp.setAttribute('aria-activedescendant',el.id);}});
+    if(act<0) inp.removeAttribute('aria-activedescendant');
+  }
+  function draw(all){
+    const words=all?[]:normArV20(inp.value).split(' ').filter(Boolean);
+    items=opts().filter(o=>{const t=normArV20(label(o));return words.every(w=>t.includes(w));});
+    act=words.length&&items.length?0:-1;
+    list.innerHTML=items.length?items.map((o,i)=>`<div role="option" id="${uid}_${i}" data-i="${i}" style="padding:9px 12px;cursor:pointer;border-bottom:1px solid #eef2f6;">${esc(label(o))}</div>`).join('')
+      :'<div class="subtle" style="padding:10px 12px;">لا توجد نتيجة مطابقة</div>';
+    mark();
+  }
+  function show(all){ if(inp.disabled) return; open=true; list.style.display='block'; inp.setAttribute('aria-expanded','true'); draw(all); }
+  function hide(){ open=false; list.style.display='none'; inp.setAttribute('aria-expanded','false'); sync(); }
+  function pick(o){ sel.value=o.value; hide(); sel.dispatchEvent(new Event('change',{bubbles:true})); }
+  inp.addEventListener('focus',()=>{ inp.select?.(); show(true); });
+  inp.addEventListener('click',()=>{ if(!open) show(true); });
+  inp.addEventListener('input',()=>{ if(sel.value){ sel.value=''; sel.dispatchEvent(new Event('change',{bubbles:true})); } if(!open) show(); else draw(); });
+  inp.addEventListener('keydown',e=>{
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(!open) show(true); if(items.length){ act=(act+(e.key==='ArrowDown'?1:-1)+items.length)%items.length; mark(); } }
+    else if(e.key==='Enter'){ if(open){ e.preventDefault(); if(items[act]) pick(items[act]); } }
+    else if(e.key==='Escape'&&open){ e.stopPropagation(); hide(); }
+  });
+  inp.addEventListener('blur',()=>hide());
+  list.addEventListener('mousedown',e=>{ e.preventDefault(); const el=e.target.closest('[data-i]'); if(el) pick(items[+el.dataset.i]); });
+  new MutationObserver(sync).observe(sel,{childList:true,attributes:true,attributeFilter:['disabled']});
+  sync();
 }
 
 function setPendingAssignmentConflict(draft){
@@ -7131,12 +7215,12 @@ async function refreshMainAssignmentCandidates(){
       hint.innerHTML=rule?.rule_found
         ? `اشتراط معتمد: <strong>${workforceContractsArRC1F(rule.allowed_contract_types)}</strong>
            · الجنس: <strong>${workforceGendersArRC1F(rule.allowed_genders)}</strong>
-           ${rule.role==='researcher'
+           ${rule.role!=='coordinator'
              ? `· خارج المحافظة: <strong>${rule.allow_outside_governorate_researchers?'مسموح':'غير مسموح'}</strong>`
              : ''}
-           · المرشحون الظاهرون مطابقون أيضًا للإتاحة الزمنية والجغرافية.`
+           · المرشحون الظاهرون مطابقون أيضًا للإتاحة الزمنية والجغرافية، وغير المتاحين للميدان لا يظهرون.`
         : `لا يوجد اشتراط معتمد لهذه الوظيفة والمحافظة؛
-           يتم تطبيق الإتاحة الزمنية والجغرافية فقط.`;
+           يظهر أبناء المحافظة المتاحون فقط.`;
     }
 
     toggleAssignmentWorkforceOverrideRC1F('assign');
@@ -7186,7 +7270,7 @@ async function refreshSlotAssignmentCandidates(slotId){
       hint.innerHTML=rule?.rule_found
         ? `اشتراط معتمد: <strong>${workforceContractsArRC1F(rule.allowed_contract_types)}</strong>
            · الجنس: <strong>${workforceGendersArRC1F(rule.allowed_genders)}</strong>
-           ${rule.role==='researcher'
+           ${rule.role!=='coordinator'
              ? `· خارج المحافظة: <strong>${rule.allow_outside_governorate_researchers?'مسموح':'غير مسموح'}</strong>`
              : ''}.`
         : 'لا يوجد اشتراط معتمد لهذه الخانة؛ يطبق فحص الإتاحة فقط.';
@@ -7317,8 +7401,8 @@ async function openCreateAssignmentModal(){
       <div class="v11-note">
         🛡️ اشتراطات القوى البشرية وفحص التعارض مطبقان داخل قاعدة البيانات،
         وليس في الشاشة فقط.<br>
-        الباحث من خارج محافظة الخانة يظهر فقط إذا كانت خطة القوى البشرية
-        تسمح بذلك، وكان الباحث مسجلًا بأنه يرغب في العمل خارج محافظته.
+        من خارج محافظة الخانة لا يظهر إلا إذا كانت خطة القوى البشرية
+        تسمح بذلك لهذه الوظيفة، وكان مسجلًا بأنه يرغب في العمل خارج محافظته.
       </div>
 
       <div class="flex-end">
@@ -7333,6 +7417,7 @@ async function openCreateAssignmentModal(){
   `;
 
   showModal('createAssignModal',modalHtml);
+  searchableSelectV20(document.getElementById('assignIndividual'));
 }
 
 function onSlotChange(){
@@ -9572,12 +9657,58 @@ async function commitProject(){
   }
 }
 
+/* V17: بيانات رأس المشروع (الخانات والمحافظات والصلاحيات والدورات) تُحفظ 45 ثانية لتسريع التنقل بين التبويبات.
+   أي حفظ أو اعتماد من هذه الصفحة يمسحها فورًا، وكذلك زر «تحديث البيانات». */
+function projectHeadV17(proj,govs){
+  const pid=proj.id,mode=proj.project_mode||'';
+  const load=async()=>{
+    const restricted=c1202Restricted();
+    const pmRows=profile?.role==='project_manager'?c12024ReadStructure(pid):null;
+    return await Promise.all([
+      restricted?{count:0}:pmRows?pmRows.then(rows=>({count:rows.length}))
+        :sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',pid),
+      restricted?{count:0}:pmRows?pmRows.then(rows=>({count:rows.filter(x=>!!x.individual_id).length}))
+        :sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',pid).eq('status','filled'),
+      restricted?{data:(govs||[]).map(g=>({governorate_id:Number(g.id)}))}:sb.from('project_governorates').select('*').eq('project_id',pid),
+      restricted?false:callRPC('can_manage_project_finance_v11',{p_project_id:pid}),
+      callRPC('can_operate_project_v11',{p_project_id:pid}),
+      mode==='recurring'?callRPC('get_project_cycles_v12',{p_project_id:pid}):[]
+    ]);
+  };
+  const args={pid,mode};
+  const p=c12023Cached('project-head-v17',args,load,45000);
+  p.then(r=>{ if(r.some(x=>x&&x.error)) c12023ReadCache.delete(c12023Key('project-head-v17',args)); },()=>{});
+  return p;
+}
+function clearProjectHeadV17(){
+  for(const k of c12023ReadCache.keys()) if(k.includes('|project-head-v17|')) c12023ReadCache.delete(k);
+}
+const readOnlyRpcV17=/^(get_|can_|list_|match_|preview_|c1202_|c12024_|c120_(dashboard|governorates|can_access|requests|conflicts|exceptions|exception_candidates)$|v1_(dashboard|notification|mark)|v11_(pending|list|project_reassignment)|gd_(my|batch|list|candidates))/;
+function watchWritesV17(client){
+  const after=q=>{ const t0=q.then.bind(q); q.then=(ok,fail)=>t0(r=>{clearProjectHeadV17();return ok?ok(r):r;},x=>{clearProjectHeadV17();if(fail)return fail(x);throw x;}); return q; };
+  const rpc0=client.rpc.bind(client);
+  client.rpc=(fn,...rest)=>{ const q=rpc0(fn,...rest); return readOnlyRpcV17.test(fn)?q:after(q); };
+  const from0=client.from.bind(client);
+  client.from=table=>{
+    const b=from0(table);
+    for(const m of ['insert','update','upsert','delete']){
+      const f=b[m]; if(typeof f==='function') b[m]=(...a)=>after(f.apply(b,a));
+    }
+    return b;
+  };
+}
+
 async function renderProjectDetail(){
   const c=document.getElementById('content');
   const routeEpoch=state.c12023NavEpoch;
   const projectAtStart=state.activeProjectId;
   const tabAtStart=state.projectTab;
   const isStale=()=>routeEpoch!==state.c12023NavEpoch||state.tab!=='project-detail'||state.activeProjectId!==projectAtStart||state.projectTab!==tabAtStart;
+  /* V17: فحص الصلاحية ورأس المشروع يبدآن مع بيانات المشروع بدل انتظار كل خطوة؛ العرض لا يتم إلا بعد نجاح الفحص */
+  if(!state.activeProjectCache) clearProjectHeadV17();
+  const scopePromiseV17=c12023ProjectScope(projectAtStart); scopePromiseV17.catch(()=>{});
+  const headPromiseV17=(!c1202Restricted()&&state.activeProjectCache?.project_mode)?projectHeadV17(state.activeProjectCache):null;
+  headPromiseV17?.catch(()=>{});
   if(!state.activeProjectCache){
     const {data,error}=await sb.from('projects').select('*').eq('id',state.activeProjectId).maybeSingle();
     if(isStale())return;
@@ -9600,7 +9731,7 @@ async function renderProjectDetail(){
 
   let scope23;
   try {
-    scope23=await c12023ProjectScope(proj.id);
+    scope23=await scopePromiseV17;
     if(isStale())return;
     if(scope23.permitted!==true) return showError('content','المشروع خارج نطاق صلاحيتك');
     if(c1202Restricted()) {
@@ -9632,21 +9763,7 @@ async function renderProjectDetail(){
   ]);
 
   try{
-    const projectManagerStructure=profile?.role==='project_manager'?c12024ReadStructure(proj.id):null;
-    const [slots,filled,pg,canManage,canOperate,cycles]=await Promise.all([
-      c1202Restricted()?Promise.resolve({count:0}):projectManagerStructure
-        ? projectManagerStructure.then(rows=>({count:rows.length}))
-        : sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',proj.id),
-      c1202Restricted()?Promise.resolve({count:0}):projectManagerStructure
-        ? projectManagerStructure.then(rows=>({count:rows.filter(x=>!!x.individual_id).length}))
-        : sb.from('structure_slots').select('id',{count:'exact',head:true}).eq('project_id',proj.id).eq('status','filled'),
-      c1202Restricted()?Promise.resolve({data:(scope23.govs||[]).map(g=>({governorate_id:Number(g.id)}))}):sb.from('project_governorates').select('*').eq('project_id',proj.id),
-      c1202Restricted()?Promise.resolve(false):callRPC('can_manage_project_finance_v11',{p_project_id:proj.id}),
-      c1202Restricted()?c12023Cached('project-operate',{pid:proj.id},()=>callRPC('can_operate_project_v11',{p_project_id:proj.id}),45000):callRPC('can_operate_project_v11',{p_project_id:proj.id}),
-      proj.project_mode==='recurring'
-        ? callRPC('get_project_cycles_v12',{p_project_id:proj.id})
-        : Promise.resolve([])
-    ]);
+    const [slots,filled,pg,canManage,canOperate,cycles]=await (headPromiseV17||projectHeadV17(proj,scope23.govs));
 
     if(isStale())return;
     state.currentProjectCanManage=canManage===true;
@@ -9851,6 +9968,7 @@ async function renderProjectStructureTab(proj, govIds){
   
   try {
 
+    const blockedPromiseV19 = loadBlockedSeatedV19(proj.id);
     const slots = c12024UseScopedStructureRead()
       ? await c12024ReadStructure(proj.id)
       : await (async()=>{
@@ -9877,8 +9995,10 @@ async function renderProjectStructureTab(proj, govIds){
 
     const canEdit = isCentral();
     const canAssign = ['admin','region','office'].includes(profile?.role);
+    const blockedRowsV19 = await blockedPromiseV19;
     
     body.innerHTML = `
+      ${blockedSeatedBannerV19(blockedRowsV19)}
       <div class="card">
         <div class="flex-between" style="margin-bottom:14px;">
           <h3 style="margin:0;">🧩 الهيكل التنظيمي — ${(slots||[]).length} خانة · ${(slots||[]).filter(x=>x.individual_id).length} مسكّن · ${(slots||[]).filter(x=>!x.individual_id).length} شاغر</h3>
@@ -9935,7 +10055,7 @@ async function renderProjectStructureTab(proj, govIds){
                         <span class="node-code nums">${esc(sup.code)}</span>
                         <span class="node-role">مشرف</span>
                         ${sup.individual_id ? `
-                          <span class="node-person">${esc(sup.individuals?.full_name || '—')}</span>
+                          <span class="node-person">${esc(sup.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(sup)}
                           <span class="badge badge-success">مسكَّن</span>
                         ` : `
                           <span class="node-person subtle">— شاغر —</span>
@@ -9967,7 +10087,7 @@ async function renderProjectStructureTab(proj, govIds){
                                   <span class="node-code nums">${esc(rev.code)}</span>
                                   <span class="node-role">مراجع</span>
                                   ${rev.individual_id ? `
-                                    <span class="node-person">${esc(rev.individuals?.full_name || '—')}</span>
+                                    <span class="node-person">${esc(rev.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(rev)}
                                     <span class="badge badge-success">مسكَّن</span>
                                   ` : `
                                     <span class="node-person subtle">— شاغر —</span>
@@ -9996,7 +10116,7 @@ async function renderProjectStructureTab(proj, govIds){
                                           <span class="node-code nums">${esc(res.code)}</span>
                                           <span class="node-role">باحث</span>
                                           ${res.individual_id ? `
-                                            <span class="node-person">${esc(res.individuals?.full_name || '—')}</span>
+                                            <span class="node-person">${esc(res.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(res)}
                                             <span class="badge badge-success">مسكَّن</span>
                                           ` : `
                                             <span class="node-person subtle">— شاغر —</span>
@@ -10266,7 +10386,7 @@ async function openAssignToSlotModal(slotId){
 
       <div class="v11-note">
         🛡️ القائمة تطبق اشتراطات القوى البشرية المعتمدة والإتاحة الزمنية والجغرافية.
-        الباحث من محافظة أخرى يظهر فقط إذا كانت الخطة تسمح بباحثين من خارج المحافظة
+        من محافظة أخرى لا يظهر إلا إذا كانت الخطة تسمح بذلك لهذه الوظيفة
         وكان قد وافق على العمل خارج محافظته.
       </div>
 
@@ -10282,6 +10402,7 @@ async function openAssignToSlotModal(slotId){
   `;
 
   showModal('assignToSlotModal',modalHtml);
+  searchableSelectV20(document.getElementById('asgn_individual'));
   await refreshSlotAssignmentCandidates(slotId);
 }
 
@@ -11630,6 +11751,10 @@ async function openQuickAssignModal(workerId){
   if(worker.status !== 'active'){
     return showToast('لا يمكن تسكين فرد غير نشط', 'danger');
   }
+  try{
+    const why=jobBlockReason((await jobFetchFields([workerId])).get(String(workerId)));
+    if(why) return showToast(`غير متاح للعمل الميداني (${why}). الاستثناء بقرار «متاح» من المشرف العام مع السبب.`, 'danger');
+  }catch(e){ console.warn('[job fields]',e.message); }
 
   let slots;
   try {
@@ -11829,6 +11954,11 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
     .eq('status', 'active')
     .neq('id', workerId)
     .limit(200);
+  let replacementsV19=candidates||[];
+  try{
+    const jf=await jobFetchFields(replacementsV19.map(c=>c.id));
+    replacementsV19=replacementsV19.filter(c=>!jobBlockReason(jf.get(String(c.id))));
+  }catch(e){ console.warn('[job fields]',e.message); }
 
   const modalHtml = `
     <div class="modal-box">
@@ -11861,7 +11991,7 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
         <label>الفرد البديل</label>
         <select id="dp_replacement">
           <option value="">— اختر —</option>
-          ${(candidates||[]).map(c=>`<option value="${c.id}">${esc(c.full_name)} (${esc(c.username||'')})</option>`).join('')}
+          ${replacementsV19.map(c=>`<option value="${c.id}">${esc(c.full_name)} (${esc(c.username||'')})</option>`).join('')}
         </select>
         <div class="subtle" style="margin-top:4px;">هياخد نفس كود الهيكل، وهتتحول له الوحدات غير المنجزة فقط.</div>
       </div>
@@ -11878,6 +12008,7 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
     </div>
   `;
   showModal('disciplineModal', modalHtml);
+  searchableSelectV20(document.getElementById('dp_replacement'));
   onDisciplineTypeChange();
 }
 
@@ -12237,6 +12368,10 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
     if(mediaUploaded) parts.push(`تم رفع ${mediaUploaded} ملف`);
 
     showToast('✅ ' + parts.join(' · '), 'success');
+    if(jobChanged || ovrChanged || changes.contract_type){
+      const seated=(await loadBlockedSeatedV19(null)).filter(x=>String(x.individual_id)===String(workerId));
+      if(seated.length) showToast(`⚠️ ${seated[0].full_name} أصبح غير متاح للميدان وما زال متسكنًا: ${seated.map(x=>`كود ${x.slot_code} — ${x.project_name}`).join('، ')}. راجع التسكين.`, 'danger');
+    }
     route();
   } catch(err) {
     showToast(err.message, 'danger');
@@ -12869,16 +13004,16 @@ async function renderProjectWorkforceTab(proj){
     body.innerHTML=`
       <div class="v11-note">
         <strong>خطة القوى البشرية</strong> تحدد شروط اختيار المشتغلين.
-        بالنسبة للباحث يمكن تحديد ما إذا كان المشروع يسمح بالاستعانة
-        بباحثين من خارج المحافظة. إذا كان مسموحًا، فلن يظهر الباحث الخارجي
-        إلا إذا كان مسجلًا بأنه يرغب في العمل خارج محافظته.
+        لكل وظيفة (مشرف أو مراجع أو باحث) يمكن تحديد ما إذا كان مسموحًا بالاستعانة
+        بمن هم خارج المحافظة. إذا كان مسموحًا، فلن يظهر من خارج المحافظة
+        إلا المسجل بأنه يرغب في العمل خارج محافظته.
       </div>
 
       <div class="flex-between" style="margin-bottom:14px;">
         <div>
           <h3 style="margin:0;">👥 اشتراطات القوى البشرية — ${all.filter(x=>x.is_active).length} بند فعال</h3>
           <div class="subtle">
-            العدد من الهيكل تلقائيًا · الاشتراطات تصبح ملزمة بعد الاعتماد.
+            العدد من الهيكل تلقائيًا · الاشتراطات معتمدة وملزمة في التسكين فور حفظها.
           </div>
         </div>
 
@@ -12908,7 +13043,7 @@ async function renderProjectWorkforceTab(proj){
                   <th>الشواغر</th>
                   <th>نوع المشتغل</th>
                   <th>الجنس</th>
-                  <th>باحثون من خارج المحافظة</th>
+                  <th>من خارج المحافظة</th>
                   <th>الحالة</th>
                   ${canEdit?'<th>إجراءات</th>':''}
                 </tr>
@@ -12939,7 +13074,7 @@ async function renderProjectWorkforceTab(proj){
                       <td>${workforceGendersArRC1F(r.allowed_genders)}</td>
 
                       <td>
-                        ${r.role==='researcher'
+                        ${r.role!=='coordinator'
                           ? (
                               r.allow_outside_governorate_researchers
                                 ? '<span class="badge badge-success">نعم</span>'
@@ -13750,6 +13885,7 @@ async function renderProjectCyclesRC1E(proj){
         <td><span class="badge ${c.status==='open'?'badge-success':'badge-navy'}">${cycleStatusArRC1E(c.status)}</span></td>
         <td><button class="link-btn" onclick="selectProjectCycleRC1E(${jsa(c.id)})">${c.id===state.activeCycleId?'محددة':'اختيار'}</button>
         ${state.currentProjectCanManage&&['open','draft'].includes(c.status)?`<button class="link-btn" style="color:var(--danger);" onclick="openCycleStatusV12(${jsa(c.id)},'closed')">🔒 إغلاق</button>`:''}
+        ${state.currentProjectCanManage&&['open','draft'].includes(c.status)?`<button class="link-btn" onclick="openEditCycleV14(${jsa(c.id)})">✏️ تعديل</button>`:''}
         ${state.currentProjectCanManage&&['closed','settled'].includes(c.status)?`<button class="link-btn" onclick="openCycleStatusV12(${jsa(c.id)},'open')">🔓 إعادة فتح</button>`:''}</td></tr>`).join('')}
       </tbody></table></div></div>`:`<div class="empty-rich"><div class="icon">🔄</div><h3>لا توجد دورات بعد</h3></div>`}`;
   }catch(e){showError('projectBody',e.message);}
@@ -13776,6 +13912,42 @@ async function submitCycleStatusV12(id,status){
     showToast(status==='closed'?'✅ تم إغلاق الدورة':'✅ تمت إعادة فتح الدورة','success');
     await renderProjectCyclesRC1E(state.activeProjectCache);
   }catch(e){ if(b) b.disabled=false; showToast(e.message,'danger'); }
+}
+
+/* V14: تعديل بيانات الدورة — للمشرف العام ومسؤول المشروع، والدورة مفتوحة (الخادم يفرض نفس القواعد) */
+async function openEditCycleV14(id){
+  if(!state.currentProjectCanManage) return showToast('تعديل بيانات الدورة متاح للمشرف العام ومسؤول المشروع فقط','danger');
+  const c=finCycleInfo(id); if(!c) return;
+  const r=await sb.from('project_cycles').select('notes').eq('id',id).single();
+  if(r.error) return showToast('تعذر تحميل بيانات الدورة: '+r.error.message,'danger');
+  const v=x=>esc(x??'');
+  showModal('editCycleV14',`<div class="modal-box"><h3>✏️ تعديل الدورة ${esc(c.cycle_no)} — ${esc(c.cycle_code)}</h3>
+    <div class="form-row"><div class="field"><label>من *</label><input id="ec_start" type="date" class="input" value="${v(c.start_date)}"></div><div class="field"><label>إلى *</label><input id="ec_end" type="date" class="input" value="${v(c.end_date)}"></div></div>
+    <div class="form-row"><div class="field"><label>كود الدورة *</label><input id="ec_code" class="input" value="${v(c.cycle_code)}"></div><div class="field"><label>اسم الدورة</label><input id="ec_title" class="input" value="${v(c.title)}"></div></div>
+    <div class="card" style="background:#F8FAFB;"><h4>🗂️ إطار العمل</h4><div class="form-row"><div class="field"><label>كود الإطار</label><input id="ec_frame_code" class="input" value="${v(c.frame_code)}"></div><div class="field"><label>اسم الإطار</label><input id="ec_frame_name" class="input" value="${v(c.frame_name)}"></div></div>
+    <div class="field"><label>مرجع الإطار</label><input id="ec_frame_ref" class="input" value="${v(c.frame_reference)}"></div><div class="field"><label>المستهدف</label><input id="ec_target" type="number" min="0" class="input" value="${v(c.target_count||0)}"></div></div>
+    <div class="field"><label>ملاحظات</label><textarea id="ec_notes" class="input" rows="2">${v(r.data?.notes)}</textarea></div>
+    <div class="subtle" style="margin-bottom:10px;">رقم الدورة ثابت لأن ملفات الإطار مرتبطة به. تغيير الفترة يغيّر «الدورة الحالية» والدورة التي تُحسب عليها الحركات المالية غير المربوطة بدورة.</div>
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('editCycleV14')">إلغاء</button><button id="ec_save" class="btn btn-primary" onclick="submitEditCycleV14(${jsa(id)})">حفظ التعديل</button></div></div>`);
+}
+async function submitEditCycleV14(id){
+  const val=x=>document.getElementById(x).value.trim(), b=document.getElementById('ec_save');
+  const start=val('ec_start'),end=val('ec_end'),target=Number(val('ec_target')||0);
+  if(!validProjectDateC1(start)||!validProjectDateC1(end)) return showToast('تاريخ بداية الدورة ونهايتها مطلوبان وصالحان','danger');
+  if(end<start) return showToast('نهاية الدورة لا يمكن أن تسبق بدايتها','danger');
+  if(!val('ec_code')) return showToast('كود الدورة مطلوب','danger');
+  if(!Number.isSafeInteger(target)||target<0) return showToast('المستهدف يجب أن يكون عددًا صحيحًا غير سالب','danger');
+  b.disabled=true;
+  try{
+    const changed=await callRPC('update_project_cycle_v14',{
+      p_cycle_id:id,p_start_date:start,p_end_date:end,p_cycle_code:val('ec_code'),p_title:val('ec_title'),
+      p_frame_code:val('ec_frame_code'),p_frame_name:val('ec_frame_name'),p_frame_reference:val('ec_frame_ref'),
+      p_target_count:target,p_notes:val('ec_notes')
+    });
+    closeModal('editCycleV14');
+    showToast(Object.keys(changed||{}).length?'✅ تم حفظ تعديل الدورة':'لا توجد تغييرات لحفظها',Object.keys(changed||{}).length?'success':'info');
+    state.activeProjectCache=null; await route();
+  }catch(e){ b.disabled=false; showToast(e.message||'تعذر حفظ التعديل','danger'); }
 }
 
 function openCreateCycleRC1E(projectId){
@@ -13941,7 +14113,16 @@ function toggleOutsideResearcherQuestionRC1J(){
   const wrap=document.getElementById('wr_outside_researcher_wrap');
 
   if(wrap){
-    wrap.style.display=role==='researcher'?'block':'none';
+    wrap.style.display=role==='coordinator'?'none':'block';
+    const w={supervisor:['المشرفين','بمشرفين','المشرفون','المشرف'],reviewer:['المراجعين','بمراجعين','المراجعون','المراجع'],researcher:['الباحثين','بباحثين','الباحثون','الباحث']}[role];
+    if(w){
+      const set=(id,t)=>{const e=document.getElementById(id);if(e)e.textContent=t;};
+      set('wr_out_title',`🌍 نطاق اختيار ${w[0]}`);
+      set('wr_out_q',`هل يسمح بالاستعانة ${w[1]} من خارج المحافظة؟`);
+      set('wr_out_no',`لا — ${w[2]} من نفس المحافظة فقط`);
+      set('wr_out_yes',`نعم — السماح ${w[1]} من باقي المحافظات`);
+      set('wr_out_note',`عند اختيار «نعم»، ${w[3]} من خارج المحافظة لا يظهر إلا إذا كانت خانة «يرغب في العمل خارج المحافظة» مفعلة في بياناته.`);
+    }
   }
 }
 
@@ -13967,8 +14148,8 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
         <h3>${r?'✏️ تعديل':'➕ إضافة'} اشتراطات القوى البشرية</h3>
 
         <div class="v11-note">
-          للمشروعات التي يصعب توفير باحثين لها محليًا — مثل مشروع ميداني
-          في منطقة بعيدة — يمكن السماح باستدعاء باحثين من محافظات أخرى.
+          للمشروعات التي يصعب توفير مشتغلين لها محليًا — مثل مشروع ميداني
+          في منطقة بعيدة — يمكن السماح بمشرفين أو مراجعين أو باحثين من محافظات أخرى.
           عند السماح، لن يظهر من خارج المحافظة إلا من سجل مسبقًا رغبته
           في العمل خارج محافظته.
         </div>
@@ -14023,9 +14204,9 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
         <div id="wr_outside_researcher_wrap"
              class="card"
              style="background:#FFF9E8;border:1px solid #F2CC75;">
-          <h4 style="margin-top:0;">🌍 نطاق اختيار الباحثين</h4>
+          <h4 id="wr_out_title" style="margin-top:0;">🌍 نطاق اختيار الباحثين</h4>
 
-          <div style="font-weight:700;margin-bottom:10px;">
+          <div id="wr_out_q" style="font-weight:700;margin-bottom:10px;">
             هل يسمح بالاستعانة بباحثين من خارج المحافظة؟
           </div>
 
@@ -14034,7 +14215,7 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
                    name="wr_allow_outside"
                    value="false"
                    ${!allowOutside?'checked':''}>
-            لا — الباحثون من نفس المحافظة فقط
+            <span id="wr_out_no">لا — الباحثون من نفس المحافظة فقط</span>
           </label>
 
           <label style="display:flex;align-items:center;gap:8px;margin:8px 0;">
@@ -14042,10 +14223,10 @@ async function openWorkforceRuleModalRC1J(projectId,planId=null){
                    name="wr_allow_outside"
                    value="true"
                    ${allowOutside?'checked':''}>
-            نعم — السماح بباحثين من باقي المحافظات
+            <span id="wr_out_yes">نعم — السماح بباحثين من باقي المحافظات</span>
           </label>
 
-          <div class="subtle" style="margin-top:8px;">
+          <div id="wr_out_note" class="subtle" style="margin-top:8px;">
             عند اختيار «نعم»، الباحث الخارجي لا يظهر إلا إذا كانت خانة
             «يرغب في العمل خارج المحافظة» مفعلة في بياناته.
           </div>
@@ -14128,7 +14309,7 @@ async function submitWorkforceRuleRC1J(projectId,planId=null){
   ).map(x=>x.value);
 
   const allowOutside =
-    role==='researcher'
+    role!=='coordinator'
       ? document.querySelector('input[name="wr_allow_outside"]:checked')?.value==='true'
       : false;
 
@@ -14160,7 +14341,7 @@ async function submitWorkforceRuleRC1J(projectId,planId=null){
       });
 
       closeModal('workforceRuleRC1JModal');
-      showToast('✅ تم تحديث الاشتراط — يحتاج إعادة اعتماد ليصبح ملزمًا','success');
+      showToast('✅ تم تحديث الاشتراط وأصبح مطبقًا في التسكين','success');
 
     }else{
       const rows=await callRPC('save_project_workforce_rules_bulk_rc1j',{
@@ -14176,7 +14357,7 @@ async function submitWorkforceRuleRC1J(projectId,planId=null){
       closeModal('workforceRuleRC1JModal');
 
       showToast(
-        `✅ تم حفظ الاشتراط لـ ${rows.length} محافظة — يحتاج اعتمادًا`,
+        `✅ تم حفظ الاشتراط لـ ${rows.length} محافظة وأصبح مطبقًا في التسكين`,
         'success'
       );
     }
@@ -14232,7 +14413,8 @@ async function renderProjectOverviewV11(proj, pg){
       fetchAllPagedSafeV11('project_advances','amount,status',q=>q.eq('project_id',proj.id)),
       sb.from('training_events').select('id,status').eq('project_id',proj.id),
       sb.from('assignments').select('id',{count:'exact',head:true}).eq('project_id',proj.id).eq('status','active'),
-      sb.from('work_units').select('id',{count:'exact',head:true}).eq('project_id',proj.id)
+      /* V17: نفس العدد من مؤشرات المشروع بدل فحص كل سجل على حدة */
+      sb.rpc('c120_dashboard',{p_project_id:proj.id,p_governorate_id:null}).then(r=>({count:r.error?null:Number(r.data?.units||0)}))
     ]);
 
     const ex = execRes;
@@ -14270,7 +14452,7 @@ async function renderProjectOverviewV11(proj, pg){
 
       <div class="kpi-grid">
         <div class="kpi-card"><div class="num nums">${assignmentsRes.count || 0}</div><div class="lbl">تسكينات نشطة</div></div>
-        <div class="kpi-card teal"><div class="num nums">${unitsRes.count || 0}</div><div class="lbl">وحدات / مناطق عمل</div></div>
+        <div class="kpi-card teal"><div class="num nums">${unitsRes.count==null?'—':unitsRes.count}</div><div class="lbl">وحدات / مناطق عمل</div></div>
         <div class="kpi-card success"><div class="num nums">${executionPct==null?'—':executionPct+'%'}</div><div class="lbl">الاستيفاء الكامل من المستهدف</div></div>
         <div class="kpi-card amber"><div class="num nums">${q.filter(x=>x.status==='confirmed').length}</div><div class="lbl">أخطاء جودة مثبتة</div></div>
       </div>
@@ -28348,6 +28530,8 @@ function mapFrameExcelRowV11(row){
         'كود القسم/المركز','كود القسم و المركز','كود القسم والمركز','center_code'
       ]), 4
     ),
+    center_name: frameExcelPickV11(row,['القسم/المركز','القسم / المركز','center_name']),
+    vel_name: frameExcelPickV11(row,['الشياخة/القرية','الشياخة / القرية','vel_name']),
     vel_code: frameNormalizeSmallCodeV11(
       frameExcelPickV11(row,[
         'كود الشياخة/القرية','كود الشياخه و القريه','كود الشياخة والقرية','vel_code'
@@ -28437,7 +28621,8 @@ function frameFilterParamsV11(proj, offset=0, limit=frameV11.limit){
     p_limit: limit,
     p_area_type: f.areaType || null,
     p_cycle_no: f.cycleNo ? Number(f.cycleNo) : null,
-    p_sixth_no: f.sixthNo ? Number(f.sixthNo) : null
+    p_sixth_no: f.sixthNo ? Number(f.sixthNo) : null,
+    p_spatial_plot_no: f.plotNo || null
   };
 }
 
@@ -28461,6 +28646,8 @@ function readFrameFiltersV11(){
   if(sixthNo) frameV11.filters.sixthNo = sixthNo.value;
   if(ast) frameV11.filters.assignmentState = ast.value;
   if(search) frameV11.filters.search = search.value.trim();
+  const plotSel = document.getElementById('fr_plot');
+  if(plotSel) frameV11.filters.plotNo = plotSel.value;
 }
 
 function resetFrameSelectionV11(){
@@ -28779,6 +28966,12 @@ async function renderProjectUnitsTab(proj){
               ${frameCurrentOptionV12(frameV11.filters.areaCode)}
             </select>
           </div>
+          <div class="field" id="fw_plot">
+            <label>رقم القطعة المساحية</label>
+            <select id="fr_plot" class="input nums" onchange="frameFacetChangedV12('plot')" disabled>
+              ${frameCurrentOptionV12(frameV11.filters.plotNo)}
+            </select>
+          </div>
           ${proj.project_mode==='recurring'?`
           <div class="field">
             <label>رقم الدورة</label>
@@ -28867,7 +29060,7 @@ async function renderProjectUnitsTab(proj){
    الفلتر الذي لا توجد له بيانات في المشروع/الدورة يظهر مقفولًا مع السبب. */
 function frameEmptyFiltersV12(){
   return {governorateId:'',centerCode:'',velCode:'',areaCode:'',areaType:'',
-    cycleNo:'',sixthNo:'',assignmentState:'all',search:''};
+    cycleNo:'',sixthNo:'',plotNo:'',assignmentState:'all',search:''};
 }
 function frameCurrentOptionV12(v){
   /* يحافظ على القيمة المختارة حتى تصل القائمة من الخادم */
@@ -28896,11 +29089,11 @@ async function loadFrameFacetsV12(){
   const p=frameFilterParamsV11(proj);
   let data=null;
   try{
-    data=await callRPC('get_frame_facets_v12',{
+    data=await callRPC('get_frame_facets_v15',{
       p_project_id:p.p_project_id,p_cycle_id:p.p_cycle_id,p_governorate_id:p.p_governorate_id,
       p_center_code:p.p_center_code,p_vel_code:p.p_vel_code,p_enumerator_area_code:p.p_enumerator_area_code,
       p_assignment_state:p.p_assignment_state,p_area_type:p.p_area_type,
-      p_cycle_no:p.p_cycle_no,p_sixth_no:p.p_sixth_no
+      p_cycle_no:p.p_cycle_no,p_sixth_no:p.p_sixth_no,p_spatial_plot_no:p.p_spatial_plot_no
     });
   }catch(err){
     if(seq===frameV11.facetSeq) showToast('تعذر تحميل قوائم الفلاتر: '+err.message,'danger');
@@ -28917,6 +29110,8 @@ async function loadFrameFacetsV12(){
     f.centerCode?'':'اختر القسم/المركز أولًا');
   frameFillSelectV12('fr_area',data?.areas,f.areaCode,'كل مناطق المعاونين',x=>String(x.code),
     !(has.area||f.areaCode)?'لا توجد بيانات في الإطار':f.velCode?'':'اختر الشياخة/القرية أولًا');
+  frameFillSelectV12('fr_plot',data?.plots,f.plotNo,'كل القطع المساحية',named,
+    !(has.plot||f.plotNo)?'لا توجد بيانات في الإطار':f.governorateId?'':'اختر المحافظة أولًا');
   frameFillSelectV12('fr_area_type',data?.area_types,f.areaType,'الكل',x=>frameAreaTypeArV12(x.code),
     has.area_type||f.areaType?'':'لا توجد بيانات في الإطار');
   frameFillSelectV12('fr_cycle_no',data?.cycles,f.cycleNo,'كل الدورات',x=>`الدورة ${x.code}`,
@@ -28933,9 +29128,10 @@ function frameClearSelectsV12(ids){
 }
 /* اختيار مستوى أعلى يمسح المستويات التابعة له */
 function frameFacetChangedV12(kind){
-  if(kind==='gov') frameClearSelectsV12(['fr_center','fr_vel','fr_area']);
-  if(kind==='center') frameClearSelectsV12(['fr_vel','fr_area']);
-  if(kind==='vel') frameClearSelectsV12(['fr_area']);
+  if(kind==='gov') frameClearSelectsV12(['fr_center','fr_vel','fr_area','fr_plot']);
+  if(kind==='center') frameClearSelectsV12(['fr_vel','fr_area','fr_plot']);
+  if(kind==='vel') frameClearSelectsV12(['fr_area','fr_plot']);
+  if(kind==='area'||kind==='sixth'||kind==='cycle') frameClearSelectsV12(['fr_plot']);
   reloadFrameV11(true);
 }
 function frameGovChangedV11(){ frameFacetChangedV12('gov'); }
@@ -29003,7 +29199,7 @@ async function loadFramePageV11(proj){
 
   try{
     const rows = await callRPC(
-      'get_project_frame_v12',
+      'get_project_frame_v15',
       frameFilterParamsV11(proj,frameV11.offset,frameV11.limit)
     );
 
@@ -29031,6 +29227,7 @@ function renderFrameTableV11(){
   const showCycle = rows.some(r=>r.frame_cycle_no);
   const showSixth = rows.some(r=>r.sixth_no);
   const showAreaType = rows.some(r=>r.area_type);
+  const showPlot = rows.some(r=>r.spatial_plot_no);
 
   if(rows.length===0){
     box.innerHTML = `
@@ -29065,6 +29262,7 @@ function renderFrameTableV11(){
               <th>القسم/المركز</th>
               <th>الشياخة/القرية</th>
               <th>منطقة المعاون</th>
+              ${showPlot?'<th>رقم القطعة المساحية</th>':''}
               ${showAreaType?'<th>حضر / ريف</th>':''}
               ${showCycle?'<th>الدورة</th>':''}
               ${showSixth?'<th>السدس</th>':''}
@@ -29100,6 +29298,7 @@ function renderFrameTableV11(){
                   <div class="subtle">${esc(r.vel_name || '—')}</div>
                 </td>
                 <td class="nums">${esc(r.enumerator_area_code || '—')}</td>
+                ${showPlot?`<td class="nums"><strong>${esc(r.spatial_plot_no||'—')}</strong></td>`:''}
                 ${showAreaType?`<td>${esc(frameAreaTypeArV12(r.area_type)||'—')}</td>`:''}
                 ${showCycle?`<td class="nums">${esc(r.frame_cycle_no||'—')}</td>`:''}
                 ${showSixth?`<td class="nums">${esc(r.sixth_no||'—')}</td>`:''}
@@ -29195,7 +29394,7 @@ function openFrameImportModalV11(projectId){
       <h3>📥 استيراد إطار العمل</h3>
       <p class="sub">
         الاستيراد يمر بمرحلة فحص قبل الاعتماد. الأكواد الإدارية تُراجع مقابل
-        جدول <span class="nums">districts</span>.
+        الدليل الإداري الذي تختاره هنا.
       </p>
       <div class="subtle nums" style="margin-bottom:8px;">
         Frame Engine: V1.0 · بصمة الملف / استكمال الرفع / مقارنة الإضافات والتعديلات قبل الاعتماد
@@ -29213,6 +29412,14 @@ function openFrameImportModalV11(projectId){
           لو عمود «رقم الدورة» مكتوب في الملف يجب أن يكون <strong class="nums">${esc(cy.cycle_no)}</strong>، وأي صف مختلف يُرفض.
         </div>`:'';
       })()}
+
+      <div class="card" style="margin-bottom:14px;">
+        <label for="frameDirectoryV13"><strong>🗂️ الإطار ده تابع لأي دليل إداري؟</strong></label>
+        <select id="frameDirectoryV13" class="input" style="margin-top:6px;" disabled onchange="frameDirectoryChangedV13()">
+          <option value="">جارِ تحميل الأدلة...</option>
+        </select>
+        <div id="frameDirectoryNoteV13" class="subtle" style="margin-top:6px;"></div>
+      </div>
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn btn-outline btn-sm" onclick="downloadFrameTemplateV11()">
@@ -29235,6 +29442,71 @@ function openFrameImportModalV11(projectId){
         <button class="btn btn-outline" onclick="closeModal('frameImportV11Modal')">إغلاق</button>
       </div>
     </div>`);
+  loadFrameDirectoriesV13(proj);
+}
+
+/* V13: إصدارات الدليل الإداري — الإطار يتبع دليلًا واحدًا، يتثبت على الدورة بعد أول اعتماد */
+const frameDirectoryV13={info:null};
+async function loadFrameDirectoriesV13(proj){
+  frameDirectoryV13.info=null;
+  const sel=document.getElementById('frameDirectoryV13'),note=document.getElementById('frameDirectoryNoteV13');
+  if(!sel)return;
+  try{
+    const info=await callRPC('get_frame_directories_v13',{p_project_id:proj.id,p_cycle_id:frameCycleIdV11(proj)});
+    if(!sel.isConnected)return;
+    frameDirectoryV13.info=info;
+    sel.innerHTML='<option value="">— اختر الدليل —</option>'+(info?.versions||[]).map(v=>
+      `<option value="${esc(v.code)}">${esc(v.title)} (${fmtNum(v.count)} شياخة/قرية)</option>`).join('');
+    sel.value=info?.suggested||'';
+    sel.disabled=!!info?.locked;
+    note.textContent=info?.locked
+      ?`مثبت على دليل ${info.locked} لأن فيه إطار معتمد عليه في ${proj.project_mode==='recurring'?'هذه الدورة':'هذا المشروع'}.`
+      :(info?.suggested?'مقترح حسب آخر إطار معتمد في المشروع. ':'')+
+        `بعد اعتماد أول ملف يتثبت الدليل على ${proj.project_mode==='recurring'?'الدورة كلها':'المشروع كله'}.`;
+  }catch(err){
+    if(sel.isConnected)sel.innerHTML='<option value="">تعذر تحميل الأدلة</option>';
+    if(note.isConnected)note.textContent=err.message||String(err);
+  }
+}
+function frameDirectoryChangedV13(){
+  const node=document.getElementById('frameImportStatusV11');
+  if(node&&!frameImportC116.busy)node.innerHTML='';
+}
+function frameDirectorySelectedV13(){return document.getElementById('frameDirectoryV13')?.value||'';}
+/* يقارن أكواد وأسماء الملف بكل دليل؛ يرجع false لو المستخدم أوقف الرفع */
+async function frameDirectoryFitsV13(rows,code){
+  const m=new Map();
+  for(const r of rows){
+    if(!r.vel_code)continue;
+    const k=r.vel_code+'|'+r.vel_name,x=m.get(k);
+    if(x)x.n++;else m.set(k,{c:r.vel_code,v:r.vel_name,n:1});
+  }
+  if(!m.size)return true;
+  const res=await callRPC('match_frame_directories_v13',{p_pairs:[...m.values()]})||[];
+  const mine=res.find(x=>x.code===code);
+  const best=res.reduce((a,x)=>!a||Number(x.matched)>Number(a.matched)?x:a,null);
+  if(!mine||!best||best.code===code||Number(best.matched)<=Number(mine.matched))return true;
+  const line=x=>`دليل ${x.code}: ${fmtNum(x.matched)} من ${fmtNum(x.total)} صف مطابق بالكود والاسم`;
+  return confirm(`⚠ الملف أقرب لدليل ${best.code} من الدليل المختار (${code}).\n\n${line(mine)}\n${line(best)}\n\nالاستمرار قد يسجل أسرًا في شياخات غير صحيحة.\nهل تريد الاستمرار على دليل ${code} رغم ذلك؟`);
+}
+async function frameNameCheckHtmlV13(batchId){
+  const c=await callRPC('get_frame_name_check_v13',{p_batch_id:batchId});
+  const items=c?.items||[],n=items.reduce((a,x)=>a+Number(x.rows||0),0);
+  const head=`<div class="notice-box" style="margin-top:10px">🗂️ تم الفحص على <strong>الدليل الإداري ${esc(c?.directory||'')}</strong>.
+    ${Number(c?.unnamed||0)?`${fmtNum(c.unnamed)} صف بدون اسم شياخة في الملف، فتم فحص الكود فقط.`:''}</div>`;
+  if(!items.length)return {html:head,count:0};
+  return {count:items.length,html:head+`
+    <div class="card" style="margin-top:10px;padding:0;overflow:hidden">
+      <div style="padding:10px 12px"><strong>⚠ ${fmtNum(items.length)} شياخة/قرية اسمها في الملف مختلف عن الدليل (${fmtNum(n)} صف)</strong>
+        <div class="subtle">الكود موجود في الدليل لكن الاسم مختلف. ستُسجل الأسر بالاسم الموجود في الدليل.</div></div>
+      <div class="table-wrap" style="max-height:280px;overflow:auto"><table>
+        <thead><tr><th>الكود</th><th>الاسم في الملف</th><th>الاسم في الدليل</th><th>القسم/المركز</th><th>الصفوف</th></tr></thead>
+        <tbody>${items.map(x=>`<tr><td class="nums">${esc(x.vel_code)}</td><td>${esc(x.file_name)}</td>
+          <td>${esc(x.directory_name)}</td><td>${esc(x.center_name)}</td><td class="nums">${fmtNum(x.rows)}</td></tr>`).join('')}</tbody></table></div>
+      <label style="display:flex;gap:8px;align-items:center;padding:10px 12px">
+        <input type="checkbox" onchange="document.getElementById('frameReviewBtnV13').disabled=!this.checked">
+        راجعت الأسماء المختلفة، وهي نفس الشياخات</label>
+    </div>`};
 }
 
 async function downloadFrameTemplateV11(){
@@ -29242,18 +29514,20 @@ async function downloadFrameTemplateV11(){
   if(c1202Restricted())return c1202Deny('تصدير غير مصرح به');
   if(typeof XLSX==='undefined') return showToast('مكتبة Excel لم تُحمّل','danger');
 
+  const dirCode=frameDirectorySelectedV13();
+  const dirInfo=(frameDirectoryV13.info?.versions||[]).find(v=>v.code===dirCode);
+  if(!dirInfo)return showToast('اختر الدليل الإداري أولًا','warn');
+  const directoryRows=[];
   try{
-    districtsCacheLoadedFull = false;
-    await loadAllDistrictsPagedV11(true);
-
-    if(districtsCacheRowCount < 1){
-      throw new Error('الدليل الإداري فارغ');
+    for(;;){
+      const page=await callRPC('get_frame_directory_page_v13',{p_code:dirCode,p_offset:directoryRows.length,p_limit:1000})||[];
+      directoryRows.push(...page);
+      if(page.length<1000)break;
     }
+    if(!directoryRows.length||directoryRows.length!==Number(dirInfo.count))
+      throw new Error(`تم استرجاع ${fmtNum(directoryRows.length)} من ${fmtNum(dirInfo.count)} سجل`);
   }catch(err){
-    return showToast(
-      'تعذر تحميل الدليل الإداري كاملًا [directory-rpc]: ' + err.message,
-      'danger'
-    );
+    return showToast('تعذر تحميل الدليل الإداري كاملًا: '+err.message,'danger');
   }
 
   const headers=[
@@ -29300,43 +29574,34 @@ async function downloadFrameTemplateV11(){
     {'البند':'كود الربط','القاعدة':'اختياري: كود ربط الأسرة/المنشأة بالنظام الآخر، والمفروض لا يتكرر'},
     {'البند':'رقم الدورة','القاعدة':'اختياري: الملف الواحد لدورة واحدة. في المشروع الدوري يجب أن يطابق رقم الدورة المختارة'},
     {'البند':'رقم السدس','القاعدة':'اختياري: رقم من 1 إلى 6'},
-    {'البند':'عدد سجلات الدليل الإداري المرفق','القاعدة':String(districtsCacheRowCount)}
+    {'البند':'الدليل الإداري المرفق','القاعدة':dirInfo.title},
+    {'البند':'عدد سجلات الدليل الإداري المرفق','القاعدة':String(directoryRows.length)}
   ];
   const wi=XLSX.utils.json_to_sheet(instructions);
 
-  const directory=[];
-  govList.forEach(g=>{
-    const ds=districtsCache[g.id]||[];
-    ds.forEach(d=>directory.push({
-      'كود المحافظة':String(g.code).padStart(2,'0'),
-      'المحافظة':g.name,
-      'كود القسم/المركز':d.centerCode||'',
-      'القسم/المركز':d.center||'',
-      'كود الشياخة/القرية':d.velCode||'',
-      'الشياخة/القرية':d.name||''
-    }));
-  });
+  const directory=directoryRows.map(d=>({
+    'كود المحافظة':d.governorate_code,
+    'المحافظة':d.governorate_name,
+    'كود القسم/المركز':d.center_code,
+    'القسم/المركز':d.center_name,
+    'كود الشياخة/القرية':d.vel_code,
+    'الشياخة/القرية':d.vel_name
+  }));
   const wd=XLSX.utils.json_to_sheet(directory);
   const wv=XLSX.utils.json_to_sheet([{
-    'الإصدار':'V12.0',
-    'عدد سجلات الدليل الإداري':districtsCacheRowCount,
-    'حالة التحميل': directory.length===districtsCacheRowCount ? 'مكتمل' : 'غير مكتمل'
+    'الإصدار':'V13.0',
+    'الدليل':dirCode,
+    'عدد سجلات الدليل الإداري':directory.length,
+    'حالة التحميل':'مكتمل'
   }]);
-
-  if(directory.length !== districtsCacheRowCount){
-    return showToast(
-      `خطأ داخلي: الدليل المجمع ${fmtNum(directory.length)} من ${fmtNum(districtsCacheRowCount)}`,
-      'danger'
-    );
-  }
 
   const wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'الإطار');
   XLSX.utils.book_append_sheet(wb,wi,'تعليمات');
   XLSX.utils.book_append_sheet(wb,wd,'الدليل الإداري');
   XLSX.utils.book_append_sheet(wb,wv,'تحقق');
-  XLSX.writeFile(wb,'نموذج_استيراد_إطار_العمل_V12.xlsx');
-  showToast(`✅ تم إنشاء النموذج ومعه ${fmtNum(districtsCacheRowCount)} سجل من الدليل الإداري`,'success');
+  XLSX.writeFile(wb,`نموذج_استيراد_إطار_العمل_دليل_${dirCode}.xlsx`);
+  showToast(`✅ تم إنشاء النموذج ومعه ${fmtNum(directory.length)} سجل من ${dirInfo.title}`,'success');
 }
 
 const frameImportC116 = { busy:false, chunkSize:500, storagePrefix:'v11-frame-import-c117:' };
@@ -29371,9 +29636,16 @@ async function handleFrameFileV11(file,projectId){
   if(!/\.(xlsx|xls)$/i.test(file.name))return showToast('صيغة الملف غير مدعومة','danger');
   const node=document.getElementById('frameImportStatusV11');
   if(!node)return showToast('نافذة الاستيراد مغلقة؛ أعد فتحها','danger');
-  frameImportC116.busy=true;
   const fileInput=document.getElementById('frameFileV11');
+  const directoryCode=frameDirectorySelectedV13();
+  if(!directoryCode){
+    if(fileInput)fileInput.value='';
+    return showToast('اختر الدليل الإداري (2017 أو 2023) قبل اختيار الملف','warn');
+  }
+  frameImportC116.busy=true;
   if(fileInput)fileInput.disabled=true;
+  const dirSelect=document.getElementById('frameDirectoryV13');
+  if(dirSelect)dirSelect.disabled=true;
   let stage='start';
   try{
     const signedIn=(await sb.auth.getUser()).data.user;
@@ -29396,14 +29668,22 @@ async function handleFrameFileV11(file,projectId){
     frameV11.importFileName=file.name;
     frameV11.c116CheckpointKey=key;
 
+    stage='directory-check';
+    node.innerHTML='<div class="subtle"><span class="spinner"></span> جارِ مقارنة أكواد وأسماء الملف بالأدلة الإدارية...</div>';
+    if(!await frameDirectoryFitsV13(rows,directoryCode)){
+      node.innerHTML='<div class="notice-box warn">تم إيقاف الرفع قبل تسجيل أي بيانات. غيّر الدليل ثم أعد اختيار الملف.</div>';
+      return;
+    }
+
     stage='register-file-manifest';
     node.innerHTML='<div class="subtle"><span class="spinner"></span> جارِ التحقق من بصمة الملف وعدد صفوفه على الخادم...</div>';
-    const batchId=await callRPC('create_frame_import_batch_c117',{
+    const batchId=await callRPC('create_frame_import_batch_v13',{
       p_project_id:projectId,
       p_cycle_id:cycleId,
       p_filename:file.name,
       p_expected_rows:rows.length,
-      p_file_sha256:digest
+      p_file_sha256:digest,
+      p_directory_code:directoryCode
     });
     const server=await callRPC('get_frame_upload_checkpoint_c117',{p_batch_id:batchId});
     if(!server || server.file_sha256!==digest || Number(server.expected_rows)!==rows.length){
@@ -29465,6 +29745,7 @@ async function handleFrameFileV11(file,projectId){
   }finally{
     frameImportC116.busy=false;
     if(fileInput){fileInput.disabled=false;fileInput.value='';}
+    if(dirSelect)dirSelect.disabled=!!frameDirectoryV13.info?.locked;
   }
 }
 
@@ -29483,6 +29764,7 @@ async function refreshFrameImportSummaryV11(batchId,projectId){
       errors=await callRPC('get_frame_import_errors_v11',{p_batch_id:batchId,p_limit:200});
     }
     frameV11.importErrors=errors||[];
+    const nameCheck=complete&&valid>0?await frameNameCheckHtmlV13(batchId):{html:'',count:0};
     statusBox.innerHTML=`
       <div class="kpi-grid" style="margin-top:6px">
         <div class="kpi-card"><div class="num nums">${fmtNum(total)}</div><div class="lbl">إجمالي الصفوف</div></div>
@@ -29503,12 +29785,13 @@ async function refreshFrameImportSummaryV11(batchId,projectId){
          سيُستبعد ${fmtNum(errorsCount)} صفًا خاطئًا. يمكن اعتماد الصفوف الصحيحة الآن،
          ثم إعادة رفع الصفوف المصححة في ملف آخر لاحقًا.
        </div>`:''}
+      ${nameCheck.html}
       ${complete && valid>0 && ['uploading','validated'].includes(String(s.status))?`
        <div class="notice-box success" style="margin-top:10px">
          ✅ تم فحص جميع صفوف الملف. جاهز لمراجعة وتطبيق ${fmtNum(valid)} صفًا صحيحًا فقط.
        </div>
        <div class="flex-end" style="margin-top:10px">
-         <button class="btn btn-primary" onclick="openFrameImportReviewC118(${jsa(batchId)},${jsa(projectId)})">
+         <button class="btn btn-primary" id="frameReviewBtnV13" ${nameCheck.count?'disabled':''} onclick="openFrameImportReviewC118(${jsa(batchId)},${jsa(projectId)})">
            🔎 مقارنة الصحيح والجديد والمعدل والأخطاء قبل التطبيق
          </button>
        </div>
@@ -29584,6 +29867,7 @@ async function commitFrameImportV11(batchId,projectId,confirmed=false){
           عرض الإطار بعد التحديث
         </button>
       </div>`;
+    loadFrameDirectoriesV13(state.activeProjectCache);
     showToast(`تم التطبيق: ${result.inserted||0} إضافة، ${result.updated||0} تعديل، ${result.excluded||0} مستبعد`,'success');
   }catch(err){
     statusBox.innerHTML=`<div class="badge badge-danger">${esc(err.message||String(err))}</div>`;
@@ -29795,7 +30079,7 @@ async function exportFrameExcelV11(projectId){
 
     while(true){
       const page=await callRPC(
-        'get_project_frame_v12',
+        'get_project_frame_v15',
         frameFilterParamsV11(state.activeProjectCache,offset,pageSize)
       );
       const rows=page||[];
@@ -29891,6 +30175,7 @@ async function openFrameAssignmentModalV11(mode,govId){
     const countText=mode==='selected'
       ? `${frameV11.selected.size} سجل محدد`
       : 'سيتم اختيار أول N سجل غير مسند طبقًا للفلاتر الحالية'+
+        (frameV11.filters.plotNo?` · القطعة المساحية ${frameV11.filters.plotNo}`:'')+
         (frameV11.filters.sixthNo?` · ${frameSixthLabelV12(frameV11.filters.sixthNo)}`:'')+
         (frameV11.filters.cycleNo?` · الدورة ${frameV11.filters.cycleNo}`:'');
 
@@ -29990,7 +30275,7 @@ async function submitFrameAssignmentV11(mode,govId){
       if(count<1) return showToast('أدخل عددًا صحيحًا','danger');
 
       readFrameFiltersV11();
-      n=await callRPC('bulk_assign_frame_first_n_v12',{
+      n=await callRPC('bulk_assign_frame_first_n_v15',{
         p_project_id:state.activeProjectCache.id,
         p_cycle_id:frameCycleIdV11(state.activeProjectCache),
         p_governorate_id:govId,
@@ -30001,7 +30286,8 @@ async function submitFrameAssignmentV11(mode,govId){
         p_enumerator_area_code:frameV11.filters.areaCode||null,
         p_area_type:frameV11.filters.areaType||null,
         p_cycle_no:frameV11.filters.cycleNo?Number(frameV11.filters.cycleNo):null,
-        p_sixth_no:frameV11.filters.sixthNo?Number(frameV11.filters.sixthNo):null
+        p_sixth_no:frameV11.filters.sixthNo?Number(frameV11.filters.sixthNo):null,
+        p_spatial_plot_no:frameV11.filters.plotNo||null
       });
     }
 
@@ -31278,6 +31564,13 @@ async function loadSeatingReviewRows(){
 }
 function seatingReviewButtons(r){
   const id=r.id;
+  if(r.dual) return `<div><span class="badge badge-amber">🔗 ربط بمشروعين</span></div>
+    <small>${esc(r.start_date||'')} – ${esc(r.end_date||'—')}</small>
+    ${r.dual_with?`<div class="subtle">متسكن أيضًا في: ${esc(r.dual_with)}</div>`:''}
+    ${r.status==='pending'?(r.can_approve&&['admin','project_manager'].includes(profile.role)?`
+    <button class="btn btn-success btn-sm" onclick="decideDualV23(${jsa(id)},true)">اعتماد الربط</button>
+    <button class="btn btn-danger-outline btn-sm" onclick="decideDualV23(${jsa(id)},false)">رفض</button>`
+      :'<span class="badge badge-muted">بانتظار مشرف المشروع أو المشرف العام</span>'):esc(v11ReqStatus(r.status))}`;
   const editable=r.status==='pending' && (r.regional || (profile.role!=='region' && r.can_approve));
   return `<small>${esc(r.start_date||'')} – ${esc(r.end_date||'—')} · ${r.regional_at?'وافق الإقليم':'بدون موافقة إقليمية'}</small>
     ${editable?`<button class="btn btn-outline btn-sm" onclick="editSeatingReview(${jsa(id)})">تعديل الطلب</button>`:''}
@@ -31293,6 +31586,104 @@ async function saveSeatingReview(r,action,changes={}){
   await refreshPendingCounts();
   if(state.tab==='project-detail') await renderProjectRequestsV11Tab(state.activeProjectCache);
   else await renderRequestsHub();
+}
+async function decideDualV23(id,approve){
+  const r=seatingReviewRows.get(id); if(!r) return showToast('حدّث الصفحة','danger');
+  let note=null;
+  if(approve){
+    if(!confirm(`اعتماد ربط «${r.individual||''}» بكود ${r.code||''} في «${r.project||''}» مع استمراره في مشروعه الحالي؟\nسيُنشأ التسكين فورًا.`)) return;
+  }else{
+    note=prompt('سبب الرفض (5 أحرف على الأقل)'); if(note===null) return;
+    if(note.trim().length<5) return showToast('اكتب سبب الرفض','danger');
+  }
+  try{
+    await saveSeatingReview(r,approve?'final_approve':'final_reject',{p_reason:note});
+    showToast(approve?'✅ تم اعتماد الربط وإنشاء التسكين':'تم رفض الطلب','success');
+  }catch(e){showToast(e.message,'danger');}
+}
+
+/* V23: request to seat an already-seated worker in a second project at the same time. */
+let dualV23={workers:[],slots:[]};
+async function openDualRequestV23(workerId=null){
+  if(!['admin','project_manager','region','office'].includes(profile.role)) return showToast('غير مصرح','danger');
+  try{ dualV23.workers=await callRPC('get_dual_workers_v23',{})||[]; }
+  catch(e){ return showToast(e.message,'danger'); }
+  dualV23.slots=[];
+  if(workerId&&!dualV23.workers.some(w=>String(w.id)===String(workerId))) return showToast('المشتغل غير متسكن حاليًا، أو مرتبط بمشروعين بالفعل','danger');
+  showModal('dualRequestV23',`<div class="modal-box modal-xl">
+    <h3>🔗 طلب ربط مشتغل بمشروع إضافي</h3>
+    <p class="sub">لمشتغل متسكن في مشروع ومطلوب في مشروع تاني في نفس الفترة. موافقة مشرف المشروع المطلوب أو المشرف العام تكفي، والحد الأقصى مشروعان في نفس الوقت.</p>
+    <div class="field" style="margin-bottom:14px;"><label>المشتغل *</label>
+      <select id="du_worker" class="input" onchange="dualWorkerChangedV23()"><option value="">${dualV23.workers.length?'— اختر المشتغل —':'— لا يوجد مشتغلون متسكنون ضمن نطاقك —'}</option>
+      ${dualV23.workers.map(w=>`<option value="${w.id}">${esc(w.full_name)} — ${esc(govName(w.governorate_id))}</option>`).join('')}</select></div>
+    <div id="du_current" class="v11-note" style="display:none;"></div>
+    <div class="form-row">
+      <div class="field"><label>المشروع المطلوب *</label><select id="du_project" class="input" disabled onchange="dualProjectChangedV23()"><option value="">— اختر المشتغل أولًا —</option></select></div>
+      <div class="field"><label>الكود المطلوب *</label><select id="du_slot" class="input" disabled><option value="">— اختر المشروع أولًا —</option></select></div>
+    </div>
+    <div class="form-row">
+      <div class="field"><label>من تاريخ *</label><input type="date" id="du_start" class="input" onchange="dualOverlapV23()"></div>
+      <div class="field"><label>إلى تاريخ *</label><input type="date" id="du_end" class="input" onchange="dualOverlapV23()"></div>
+    </div>
+    <div id="du_overlap" role="status" class="subtle" style="margin-bottom:10px;"></div>
+    <div class="field" style="margin-bottom:14px;"><label>سبب الربط *</label><textarea id="du_reason" class="input" rows="3" placeholder="10 أحرف على الأقل"></textarea></div>
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('dualRequestV23')">إلغاء</button>
+      <button class="btn btn-primary" id="du_submit" onclick="submitDualRequestV23()">📨 إرسال الطلب</button></div></div>`);
+  const sel=document.getElementById('du_worker');
+  if(workerId) sel.value=workerId;
+  searchableSelectV20(sel); searchableSelectV20(document.getElementById('du_slot'),'اكتب الكود أو الوظيفة للبحث ثم اختر');
+  if(workerId) dualWorkerChangedV23();
+}
+async function dualWorkerChangedV23(){
+  const id=document.getElementById('du_worker').value,w=dualV23.workers.find(x=>String(x.id)===id);
+  const cur=document.getElementById('du_current'),p=document.getElementById('du_project');
+  dualV23.slots=[];
+  p.disabled=true; p.innerHTML=`<option value="">${w?'جارِ تحميل المشروعات...':'— اختر المشتغل أولًا —'}</option>`; dualProjectChangedV23();
+  cur.style.display=w?'':'none';
+  if(!w) return;
+  cur.innerHTML=`التسكين الحالي: <strong>${esc(w.project_name)}</strong> · ${slotRoleAr(w.slot_role)} · كود <span class="nums">${esc(w.slot_code)}</span> · من ${esc(w.start_date||'—')} إلى ${esc(w.end_date||'مفتوح')}`;
+  try{
+    const rows=await callRPC('get_dual_slots_v23',{p_individual_id:id})||[];
+    if(document.getElementById('du_worker')?.value!==id) return;
+    dualV23.slots=rows.filter(x=>!x.reason);
+    const names=new Map(dualV23.slots.map(x=>[x.project_id,x.project_name]));
+    p.innerHTML=names.size?`<option value="">— اختر المشروع —</option>${[...names].map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}`:'<option value="">— لا يوجد كود مطابق —</option>';
+    p.disabled=!names.size;
+    if(!names.size) cur.innerHTML+=`<div style="color:var(--danger);margin-top:6px;">لا يوجد كود شاغر يطابق المشتغل.${rows.length?' السبب: '+esc([...new Set(rows.map(x=>x.reason))].join(' | ')):''}</div>`;
+  }catch(e){ showToast(e.message,'danger'); p.innerHTML='<option value="">تعذر التحميل</option>'; }
+}
+function dualProjectChangedV23(){
+  const pid=document.getElementById('du_project').value,s=document.getElementById('du_slot'),rows=dualV23.slots.filter(x=>x.project_id===pid);
+  s.innerHTML=`<option value="">— ${pid?'اختر الكود':'اختر المشروع أولًا'} —</option>${rows.map(x=>`<option value="${x.slot_id}">${esc(x.code)} — ${slotRoleAr(x.role)} — ${esc(govName(x.governorate_id))}</option>`).join('')}`;
+  s.disabled=!pid;
+  const a=document.getElementById('du_start'),b=document.getElementById('du_end'),x=rows[0];
+  const d=new Date(),today=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  a.value=x?(x.project_start&&x.project_start>today?x.project_start:today):''; b.value=x?.project_end||''; b.max=x?.project_end||'';
+  dualOverlapV23();
+}
+function dualOverlapV23(){
+  const el=document.getElementById('du_overlap'),w=dualV23.workers.find(x=>String(x.id)===document.getElementById('du_worker').value);
+  const a=document.getElementById('du_start').value,b=document.getElementById('du_end').value;
+  if(!w||!a||!b){ el.textContent=''; return; }
+  const from=a>w.start_date?a:w.start_date,to=w.end_date&&w.end_date<b?w.end_date:b;
+  const days=Math.round((Date.parse(to)-Date.parse(from))/864e5)+1;
+  el.innerHTML=days>0?`⏱️ فترة التداخل بين المشروعين: <strong>${days} يوم</strong> (من ${esc(from)} إلى ${esc(to)})`:'لا يوجد تداخل في هذه الفترة، فالتسكين العادي يكفي ولا يحتاج طلب ربط.';
+}
+async function submitDualRequestV23(){
+  const v=i=>document.getElementById(i).value.trim();
+  if(!v('du_worker')) return showToast('اختر المشتغل','danger');
+  if(!v('du_project')) return showToast('اختر المشروع المطلوب','danger');
+  if(!v('du_slot')) return showToast('اختر الكود المطلوب','danger');
+  if(!v('du_start')||!v('du_end')||v('du_end')<v('du_start')) return showToast('راجع تاريخ البداية والنهاية','danger');
+  if(v('du_reason').length<10) return showToast('اكتب سبب الربط (10 أحرف على الأقل)','danger');
+  const btn=document.getElementById('du_submit'); btn.disabled=true;
+  try{
+    await callRPC('submit_dual_request_v23',{p_slot_id:v('du_slot'),p_individual_id:v('du_worker'),p_start_date:v('du_start'),p_end_date:v('du_end'),p_reason:v('du_reason')});
+    closeModal('dualRequestV23');
+    showToast('✅ تم إرسال طلب الربط لمشرف المشروع المطلوب والمشرف العام','success');
+    await refreshPendingCounts();
+    if(state.tab==='requests'){ c120.requestTab='seating'; renderRequestsHub(); }
+  }catch(e){ showToast(e.message,'danger'); btn.disabled=false; }
 }
 async function approveSeatingRegion(id){
   if(!confirm('تسجيل موافقة الإقليم وإبقاء الطلب معلقًا للاعتماد النهائي؟'))return;
@@ -31317,6 +31708,7 @@ async function editSeatingReview(id){
     <p role="status"></p><div class="flex-end"><button class="btn btn-outline" type="button" onclick="closeModal('regionalEdit')">إلغاء</button>
     <button class="btn btn-primary" type="submit">حفظ التعديل</button></div></form></div>`);
   const form=document.querySelector('#regionalEdit form'), f=form.elements;
+  f.worker.required=false;searchableSelectV20(f.worker);
   const button=form.querySelector('[type=submit]'),message=form.querySelector('[role=status]');
   let seq=0;
   async function candidates(){
@@ -31332,7 +31724,9 @@ async function editSeatingReview(id){
   }
   f.start.onchange=f.end.onchange=candidates;
   form.onsubmit=async e=>{
-    e.preventDefault();if(button.disabled)return;button.disabled=true;
+    e.preventDefault();if(button.disabled)return;
+    if(!f.worker.value){message.textContent='اختر المشتغل من القائمة';return;}
+    button.disabled=true;
     try{await saveSeatingReview(r,'edit',{p_worker:f.worker.value,p_start:f.start.value,p_end:f.end.value||null,p_reason:f.reason.value});
       closeModal('regionalEdit');showToast('تم تعديل طلب التسكين','success');}
     catch(err){message.textContent=err.message;button.disabled=false;}
@@ -31380,7 +31774,7 @@ async function renderProjectRequestsV11Tab(proj){
       if(section==='report'){
         return '<tr><td class="nums">'+esc(v11ReqDate(r.reassigned_at))+'</td><td>'+esc(r.form_code||'—')+'</td><td>'+esc(r.governorate||'—')+'</td><td>'+esc(r.old_researcher_code||'—')+' — '+esc(r.old_researcher_name||'—')+'</td><td>'+esc(r.new_researcher_code||'—')+' — '+esc(r.new_researcher_name||'—')+'</td><td>'+esc(r.reason||'—')+'</td><td>'+esc(r.performed_by||'—')+'</td></tr>';
       }
-      const kind=section==='seating'?(r.request_type==='end'?'إنهاء تسكين':'تسكين'):
+      const kind=section==='seating'?(r.request_type==='end'?'إنهاء تسكين':r.dual?'ربط بمشروع إضافي':'تسكين'):
         section==='structure'?('تعديل هيكل: '+String(r.change_type||'')):v11ReqAction(r.action);
       const details=section==='seating'?((r.code||'')+' — '+(r.individual||'')+' — '+(r.reason||'')):
         section==='structure'?JSON.stringify(r.payload||{}):
@@ -31814,6 +32208,7 @@ async function renderRequestsHub(){
   c.innerHTML=`<div class="card"><h2>📋 مركز الطلبات ${v11CountChip(
     (v11Notif.counts||[]).reduce((a,r)=>a+Number(r.pending_count||0),0))}</h2>
       <p class="subtle">الأعداد تشمل الطلبات المعلقة المرئية لحسابك. جرس الإشعارات يحصي فقط ما يستلزم موافقتك.</p>
+      <div style="margin-bottom:12px;"><button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">🔗 طلب ربط مشتغل بمشروع إضافي</button></div>
       <div class="subtabs">${allowed.map(([k,l])=>`<button class="subtab v11-hub-subtab ${tab===k?'active':''}"
        data-v11-kind="${k}" onclick="c120SetRequestsTab(${jsa(k)})">${l} ${v11CountChip(v11PendingKind(k))}</button>`).join('')}</div>
       ${truncated?'<div class="notice-box">يعرض هذا المركز أحدث 250 طلبًا. افتح المشروع لعرض بقية طلباته.</div>':''}
@@ -31821,7 +32216,7 @@ async function renderRequestsHub(){
       <thead><tr><th>الطلب / المشروع</th><th>البيانات</th><th>التاريخ</th><th>القرار</th></tr></thead><tbody>
       ${items.map(r=>`<tr class="${v11Notif.activeRequest===r.id?'v11-focused-request':''}">
       <td><b>${esc(r.project||r.individual||'طلب')}</b>
-      <div class="subtle">${tab==='seating'?(r.request_type==='end'?'⏹️ طلب إنهاء':'🔗 طلب تسكين')+' · ':''}${esc(r.code||r.change_type||'')}</div></td>
+      <div class="subtle">${tab==='seating'?(r.request_type==='end'?'⏹️ طلب إنهاء':r.dual?'🔗 طلب ربط بمشروع إضافي':'🔗 طلب تسكين')+' · ':''}${esc(r.code||r.change_type||'')}</div></td>
       <td class="subtle">${esc(r.individual||r.requested_by||'')}
       ${r.changes?editChangesHtml(r.changes):''}
       ${r.payload?`<div>${esc(JSON.stringify(r.payload))}</div>`:''}
@@ -31978,8 +32373,9 @@ async function openAddExceptionModal(){
  const [base,candidates]=await Promise.all([c120Rpc('c120_dashboard',{}),c120Rpc('c120_exception_candidates',{})]);
  const projects=(base||{}).projects||[];
  showModal('addExceptionModal',`<div class="modal-box"><h3>+ طلب استثناء</h3>
+  <div class="v11-note">لربط مشتغل بمشروعين في نفس الوقت استخدم <button class="link-btn" onclick="closeModal('addExceptionModal');openDualRequestV23()">طلب ربط بمشروع إضافي</button>.</div>
   <div class="field"><label>النوع</label><select id="ex_type">
-    <option value="conflict">تعارض تكليف</option><option value="assignment">استثناء تكليف</option><option value="other">أخرى</option></select></div>
+    <option value="assignment">استثناء تكليف</option><option value="other">أخرى</option></select></div>
   <div class="field"><label>المشروع</label><select id="ex_project">
     <option value="">اختر المشروع</option>${projects.map(p=>c120Option(p.id,p.name,'')).join('')}</select></div>
   <div class="field"><label>المشتغل</label><select id="ex_individual"><option value="">اختر</option>
