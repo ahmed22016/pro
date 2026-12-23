@@ -2348,7 +2348,7 @@ function v11PendingKind(kind,projectId=null){
 }
 function v11PendingProject(projectId){
   return (v11Notif.counts||[]).reduce((n,r)=>n+(
-    r.project_id&&String(r.project_id)===String(projectId)
+    r.kind!=='dual'&&r.project_id&&String(r.project_id)===String(projectId)
       ? Number(r.pending_count||0):0),0);
 }
 function v11CountChip(n){
@@ -2604,6 +2604,8 @@ function v11OpenApproval(kind,projectId,id){
   if(['seating','structure','frame'].includes(kind)&&projectId){
     v11ProjectRequestUI.section=kind;
     openProject(projectId,'requests');
+  }else if(kind==='dual'){
+    goToConflicts();
   }else if(kind==='exceptions'){
     goToExceptions();
   }else if(['edits','transfers'].includes(kind)){
@@ -4756,7 +4758,7 @@ function renderNav(){
   }
   if(['admin','project_manager','region','office'].includes(role)){
     sharedItems.push({id:'exceptions',label:'الاستثناءات',icon:'⚠️',action:'goToExceptions()',badge:0});
-    sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:0});
+    sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:pendingCounts.pending_dual||0});
   }
   if(sharedItems.length){
     addSection('المتابعة والخدمات المشتركة', 'support-domain');
@@ -5769,7 +5771,6 @@ async function renderWorkerDetail(){
             </button>
           ` : ''}
           ${['admin','project_manager','region','office'].includes(profile.role) && w.status === 'active' && Number(w.active_assignments_count || 0) === 1 ? `
-            <button class="btn btn-outline btn-sm" onclick="openDualRequestV23(${jsa(w.id)})">🔗 طلب ربط بمشروع إضافي</button>
           ` : ''}
           ${canQuickAssignWorker() && w.status === 'active' && Number(w.active_assignments_count || 0) === 0 ? `
             <button class="btn btn-amber btn-sm" onclick="openQuickAssignModal(${jsa(w.id)})">
@@ -31609,7 +31610,8 @@ async function saveSeatingReview(r,action,changes={}){
   await callRPC('review_pending_seating',{p_id:r.id,p_version:r.version,p_action:action,...changes});
   c12027InvalidateFrameCache();
   await refreshPendingCounts();
-  if(state.tab==='project-detail') await renderProjectRequestsV11Tab(state.activeProjectCache);
+  if(state.tab==='conflicts') await renderConflicts();
+  else if(state.tab==='project-detail') await renderProjectRequestsV11Tab(state.activeProjectCache);
   else await renderRequestsHub();
 }
 async function decideDualV23(id,approve){
@@ -31707,7 +31709,7 @@ async function submitDualRequestV23(){
     closeModal('dualRequestV23');
     showToast('✅ تم إرسال طلب الربط لمشرف المشروع المطلوب والمشرف العام','success');
     await refreshPendingCounts();
-    if(state.tab==='requests'){ c120.requestTab='seating'; renderRequestsHub(); }
+    if(state.tab==='conflicts') renderConflicts();
   }catch(e){ showToast(e.message,'danger'); btn.disabled=false; }
 }
 async function approveSeatingRegion(id){
@@ -31772,7 +31774,7 @@ async function renderProjectRequestsV11Tab(proj){
     let rows=[];
     if(section==='seating'){
       const all=await loadSeatingReviewRows();
-      rows=(all||[]).filter(r=>r.project_id===proj.id);
+      rows=(all||[]).filter(r=>r.project_id===proj.id&&!r.dual);
     }else if(section==='structure'){
       rows=await callRPC('v11_list_project_structure_requests',{p_project_id:proj.id,p_limit:200});
     }else if(section==='frame'){
@@ -31799,7 +31801,7 @@ async function renderProjectRequestsV11Tab(proj){
       if(section==='report'){
         return '<tr><td class="nums">'+esc(v11ReqDate(r.reassigned_at))+'</td><td>'+esc(r.form_code||'—')+'</td><td>'+esc(r.governorate||'—')+'</td><td>'+esc(r.old_researcher_code||'—')+' — '+esc(r.old_researcher_name||'—')+'</td><td>'+esc(r.new_researcher_code||'—')+' — '+esc(r.new_researcher_name||'—')+'</td><td>'+esc(r.reason||'—')+'</td><td>'+esc(r.performed_by||'—')+'</td></tr>';
       }
-      const kind=section==='seating'?(r.request_type==='end'?'إنهاء تسكين':r.dual?'ربط بمشروع إضافي':'تسكين'):
+      const kind=section==='seating'?(r.request_type==='end'?'إنهاء تسكين':'تسكين'):
         section==='structure'?('تعديل هيكل: '+String(r.change_type||'')):v11ReqAction(r.action);
       const details=section==='seating'?((r.code||'')+' — '+(r.individual||'')+' — '+(r.reason||'')):
         section==='structure'?JSON.stringify(r.payload||{}):
@@ -32219,7 +32221,7 @@ async function renderRequestsHub(){
     .map(x=>({id:x.request_id,project:x.project_name,project_id:x.project_id,
       requested_at:x.submitted_at,reason:x.description,individual:x.description,
       status:'pending',can_approve:!!x.can_approve,code:'طلبات الإسناد'}));
-  const d={...oldHub,seating:seating||[],frame};
+  const d={...oldHub,seating:(seating||[]).filter(r=>!r.dual),frame};
   c120.requestCache=d;
   const allCategories=[['seating','✋ التسكين والإنهاء'],['frame','🔄 إعادة الإسناد'],
     ['structure','🏗️ الهيكل'],['edits','✏️ بيانات المشتغل'],['transfers','🔄 نقل المحافظة']];
@@ -32231,9 +32233,8 @@ async function renderRequestsHub(){
   const items=Array.isArray(d[tab])?d[tab]:[];
   const truncated=tab==='frame'&&v11PendingKind('frame')>frame.length;
   c.innerHTML=`<div class="card"><h2>📋 مركز الطلبات ${v11CountChip(
-    (v11Notif.counts||[]).reduce((a,r)=>a+Number(r.pending_count||0),0))}</h2>
+    (v11Notif.counts||[]).reduce((a,r)=>a+(r.kind==='dual'?0:Number(r.pending_count||0)),0))}</h2>
       <p class="subtle">الأعداد تشمل الطلبات المعلقة المرئية لحسابك. جرس الإشعارات يحصي فقط ما يستلزم موافقتك.</p>
-      <div style="margin-bottom:12px;"><button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">🔗 طلب ربط مشتغل بمشروع إضافي</button></div>
       <div class="subtabs">${allowed.map(([k,l])=>`<button class="subtab v11-hub-subtab ${tab===k?'active':''}"
        data-v11-kind="${k}" onclick="c120SetRequestsTab(${jsa(k)})">${l} ${v11CountChip(v11PendingKind(k))}</button>`).join('')}</div>
       ${truncated?'<div class="notice-box">يعرض هذا المركز أحدث 250 طلبًا. افتح المشروع لعرض بقية طلباته.</div>':''}
@@ -32241,7 +32242,7 @@ async function renderRequestsHub(){
       <thead><tr><th>الطلب / المشروع</th><th>البيانات</th><th>التاريخ</th><th>القرار</th></tr></thead><tbody>
       ${items.map(r=>`<tr class="${v11Notif.activeRequest===r.id?'v11-focused-request':''}">
       <td><b>${esc(r.project||r.individual||'طلب')}</b>
-      <div class="subtle">${tab==='seating'?(r.request_type==='end'?'⏹️ طلب إنهاء':r.dual?'🔗 طلب ربط بمشروع إضافي':'🔗 طلب تسكين')+' · ':''}${esc(r.code||r.change_type||'')}</div></td>
+      <div class="subtle">${tab==='seating'?(r.request_type==='end'?'⏹️ طلب إنهاء':'🔗 طلب تسكين')+' · ':''}${esc(r.code||r.change_type||'')}</div></td>
       <td class="subtle">${esc(r.individual||r.requested_by||'')}
       ${r.changes?editChangesHtml(r.changes):''}
       ${r.payload?`<div>${esc(JSON.stringify(r.payload))}</div>`:''}
@@ -32360,7 +32361,7 @@ async function refreshPendingCounts(){
    v11Notif.total=Number(base.approval_total||0)+exceptionItems.length;
    v11Notif.loaded=true;v11Notif.error='';v11Notif.exceptionWarning=exceptionWarning;
    v11Notif.lastRefresh=Date.now();
-   pendingCounts={pending_seating:v11PendingKind('seating'),
+   pendingCounts={pending_seating:v11PendingKind('seating'),pending_dual:v11PendingKind('dual'),
      pending_frame:v11PendingKind('frame'),pending_structure:v11PendingKind('structure'),
      pending_edit_requests:v11PendingKind('edits'),pending_transfers:v11PendingKind('transfers'),
      pending_workforce:0};
@@ -32398,7 +32399,7 @@ async function openAddExceptionModal(){
  const [base,candidates]=await Promise.all([c120Rpc('c120_dashboard',{}),c120Rpc('c120_exception_candidates',{})]);
  const projects=(base||{}).projects||[];
  showModal('addExceptionModal',`<div class="modal-box"><h3>+ طلب استثناء</h3>
-  <div class="v11-note">لربط مشتغل بمشروعين في نفس الوقت استخدم <button class="link-btn" onclick="closeModal('addExceptionModal');openDualRequestV23()">طلب ربط بمشروع إضافي</button>.</div>
+  <div class="v11-note">لربط مشتغل بمشروعين في نفس الوقت افتح <button class="link-btn" onclick="closeModal('addExceptionModal');goToConflicts()">صفحة التعارضات</button>.</div>
   <div class="field"><label>النوع</label><select id="ex_type">
     <option value="assignment">استثناء تكليف</option><option value="other">أخرى</option></select></div>
   <div class="field"><label>المشروع</label><select id="ex_project">
@@ -32432,10 +32433,26 @@ async function c120DecideException(id,approve){
 async function renderConflicts(){
  if(!['admin','project_manager','region','office'].includes(profile.role))return showError('content','غير مصرح');
  const c=document.getElementById('content');showLoading('content','جارِ تحميل التعارضات ضمن الصلاحية...');
- try{const d=await c120Rpc('c120_conflicts',{p_limit:200});
+ try{
+ /* V26: requests to seat a worker in a second project live here (request, approve, reject). */
+ const [d,seating]=await Promise.all([c120Rpc('c120_conflicts',{p_limit:200}),loadSeatingReviewRows()]);
+ if(state.tab!=='conflicts')return;
+ const dual=(seating||[]).filter(r=>r.dual).sort((a,b)=>(b.status==='pending')-(a.status==='pending'));
+ const waiting=dual.filter(r=>r.status==='pending').length;
  const items=d?.items||[];
- c.innerHTML=`<div class="card"><h2>🔴 سجل التعارضات</h2>
- <p class="subtle">عرض فقط؛ التجاوز يتم في إجراء التسكين وبصلاحية المشرف العام.</p>
+ c.innerHTML=`<div class="card"><div class="flex-between" style="gap:8px;flex-wrap:wrap"><h2>🔗 طلبات ربط مشتغل بمشروع إضافي ${v11CountChip(waiting)}</h2>
+ <button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">+ طلب ربط جديد</button></div>
+ <p class="subtle">لتسكين مشتغل في مشروعين بفترة متداخلة. يعتمده مشرف المشروع المطلوب أو المشرف العام، ويصل إشعار لمشرف مشروعه الحالي.</p>
+ ${!dual.length?'<div class="empty-state">لا توجد طلبات ربط في نطاقك</div>':`<div class="table-wrap"><table>
+ <thead><tr><th>المشتغل</th><th>المشروع المطلوب / الكود</th><th>السبب</th><th>مقدم الطلب</th><th>القرار</th></tr></thead><tbody>
+ ${dual.map(r=>`<tr class="${v11Notif.activeRequest===r.id?'v11-focused-request':''}"><td><b>${esc(r.individual||'—')}</b></td>
+ <td>${esc(r.project||'—')}<div class="subtle nums">${esc(r.code||'')}</div></td>
+ <td>${esc(r.reason||'—')}${r.review_note?`<div class="subtle">قرار المراجع: ${esc(r.review_note)}</div>`:''}</td>
+ <td>${esc(r.requested_by||'—')}<div class="subtle">${c120Date(r.requested_at)}</div></td>
+ <td>${seatingReviewButtons(r)}</td></tr>`).join('')}
+ </tbody></table></div>`}</div>
+ <div class="card"><h2>🔴 سجل التعارضات</h2>
+ <p class="subtle">السجل للعرض فقط.</p>
  ${d.scope_warning?`<div class="notice-box warning">${esc(d.scope_warning)}</div>`:''}
  ${!items.length?'<div class="empty-state">لا توجد تعارضات متاحة في نطاقك</div>':`<div class="table-wrap"><table>
  <thead><tr><th>المشتغل</th><th>بداية التداخل</th><th>نهاية التداخل</th><th>الحالة</th><th>تاريخ التسجيل</th></tr></thead><tbody>
