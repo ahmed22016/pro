@@ -17853,7 +17853,7 @@ async function financeQ1EnrichOverviewRows(projectId,pos,cycleId=null,cycleMap=n
 
   const workerMap=new Map(workers.map(w=>[String(w.id),w]));
 
-  const assignmentByPerson=new Map();
+  const assignmentByPerson=new Map(),codesByPerson=new Map();
   const sortedAssignments=[...assignments].sort((a,b)=>{
     const aa=a.status==='active'?1:0;
     const bb=b.status==='active'?1:0;
@@ -17866,10 +17866,11 @@ async function financeQ1EnrichOverviewRows(projectId,pos,cycleId=null,cycleMap=n
     if(key && !assignmentByPerson.has(key)){
       assignmentByPerson.set(key,a);
     }
+    if(key && a.status==='active') codesByPerson.set(key,[...(codesByPerson.get(key)||[]),a]);
   }
 
   const slotIds=[...new Set(
-    [...assignmentByPerson.values()].map(a=>a.slot_id).filter(Boolean)
+    [...assignmentByPerson.values(),...[...codesByPerson.values()].flat()].map(a=>a.slot_id).filter(Boolean)
   )];
 
   let slots=[];
@@ -17950,6 +17951,7 @@ async function financeQ1EnrichOverviewRows(projectId,pos,cycleId=null,cycleMap=n
     const assignment=assignmentByPerson.get(key)||{};
     const slot=slotMap.get(String(assignment.slot_id||''))||{};
     const gov=govMap.get(String(slot.governorate_id||''))||{};
+    const others=(codesByPerson.get(key)||[]).filter(a=>a!==assignment).map(a=>slotMap.get(String(a.slot_id||''))||{});
 
     const contract=x.contract_type || worker.contract_type || '';
     const workerCode=['internal','outsourced'].includes(contract)
@@ -17978,8 +17980,9 @@ async function financeQ1EnrichOverviewRows(projectId,pos,cycleId=null,cycleMap=n
       contract_type:contract,
       worker_code:workerCode,
       assignment_id:assignment.id||null,
-      structure_code:String(slot.code||'').trim(),
+      structure_code:[slot,...others].map(x=>String(x.code||'').trim()).filter(Boolean).join(' + '),
       slot_role:slot.role||'',
+      slot_roles:others.length?[...new Set([slot,...others].map(x=>x.role).filter(Boolean))]:null,
       governorate_id:slot.governorate_id||null,
       governorate_code:String(gov.code??'').trim(),
       governorate_name:String(gov.name||'').trim(),
@@ -18001,8 +18004,8 @@ async function financeQ1EnrichOverviewRows(projectId,pos,cycleId=null,cycleMap=n
     const gb=sortCode(b.governorate_code);
     if(ga!==gb) return ga.localeCompare(gb,'en');
 
-    const sa=sortCode(a.structure_code);
-    const sbc=sortCode(b.structure_code);
+    const sa=sortCode(String(a.structure_code||'').split(' + ')[0]);
+    const sbc=sortCode(String(b.structure_code||'').split(' + ')[0]);
     if(sa!==sbc) return sa.localeCompare(sbc,'en');
 
     const nameCmp=String(a.full_name||'')
@@ -18459,8 +18462,9 @@ function financeQ2JIsBalanceReductionBatch(batch){
 }
 
 function financeQ2JProjectedRemaining(batch,row){
-  const current=financeQ2DNumber(row?.remaining);
-  const amount=financeQ2DNumber(row?.amount);
+  const rows=financeQ2DRowsOf(row);
+  const current=rows.reduce((s,x)=>s+financeQ2DNumber(x?.remaining),0);
+  const amount=rows.reduce((s,x)=>s+(x===row||financeQ2D.selected.has(x.k)?financeQ2DNumber(x?.amount):0),0);
   return financeQ2JIsBalanceReductionBatch(batch)
     ? current-amount
     : current+amount;
@@ -19038,6 +19042,65 @@ function financeQ2DCalculate(row,method,primary,secondary){
   return Math.max(0,finRound(amount));
 }
 
+/* V31: a worker may hold two codes in one project. The batch then has a line per code,
+   while balances (entitlement, paid, advances, remaining) are counted once, on the first row. */
+function financeQ2DMatchLines(assignments,lines){
+  const out=new Map(),active=new Set(assignments.map(a=>String(a.assignment_id||'')));
+  const orphans=new Map();
+  const byCode=new Map();
+  for(const l of lines){
+    const p=String(l.individual_id),c=String(l.assignment_id||'');
+    if(c && active.has(c)) byCode.set(p+'|'+c,l);
+    else if(!orphans.has(p)) orphans.set(p,l);
+  }
+  const rest=[];
+  for(const a of assignments){
+    const k=String(a.assignment_id||a.individual_id),l=byCode.get(String(a.individual_id)+'|'+String(a.assignment_id||''));
+    if(l) out.set(k,l); else rest.push(a);
+  }
+  for(const a of rest.sort((x,y)=>String(x.slot_code||'').localeCompare(String(y.slot_code||''),'en',{numeric:true}))){
+    const p=String(a.individual_id),l=orphans.get(p);
+    if(l){ out.set(String(a.assignment_id||p),l); orphans.delete(p); }
+  }
+  return out;
+}
+function financeQ2DMarkTwoCodes(rows){
+  const by=new Map();
+  for(const r of rows){ const p=String(r.individual_id); by.set(p,[...(by.get(p)||[]),r]); }
+  for(const list of by.values()){
+    if(list.length<2) continue;
+    const main=list.find(r=>r.existing_line_id && (r.entitlement||r.remaining)) || list[0];
+    for(const r of list){
+      r.two_codes=true;
+      r.other_codes=list.filter(x=>x!==r).map(x=>x.slot_code||'—').join(' + ');
+      if(r===main) continue;
+      r.balance_with=main.slot_code||'—';
+      r.entitlement=0; r.paid=0; r.advances=0; r.remaining=0;
+    }
+  }
+}
+const financeQ2DRowsOf=r=>r?.two_codes?(financeQ2D.candidates||[]).filter(x=>String(x.individual_id)===String(r.individual_id)):[r];
+const financeQ2DPeople=rows=>new Set((rows||[]).map(r=>String(r.individual_id))).size;
+const financeQ2DSelectedRows=()=>(financeQ2D.candidates||[]).filter(r=>financeQ2D.selected.has(r.k));
+/* People who have more than one selected row with money in it. */
+function financeQ2DTwoLines(rows){
+  const by=new Map();
+  for(const r of rows) if(r.two_codes && finRound(r.amount||0)+finRound(r.transport||0)>0){
+    const p=String(r.individual_id); by.set(p,[...(by.get(p)||[]),r]);
+  }
+  return [...by.values()].filter(x=>x.length>1);
+}
+function financeQ2DRefreshAfter(r){
+  const batch=(financeQ1.batches||[]).find(x=>String(x.id)===String(financeQ2D.batchId));
+  for(const x of financeQ2DRowsOf(r)){
+    const el=document.getElementById(`q2d_after_${x.k}`);
+    if(!el) continue;
+    const projected=financeQ2JProjectedRemaining(batch,x);
+    el.textContent=v11Money(projected);
+    el.className=projected<0?'money-negative':'money-positive';
+  }
+}
+
 async function financeQ2DLoadCandidates(batch){
   financeQ2D.loading=true;
   financeQ2D.batchId=batch.id;
@@ -19125,9 +19188,8 @@ async function financeQ2DLoadCandidates(batch){
       }
     }
 
-    const existingMap=new Map(
-      (existingLinesRes.data||[]).map(x=>[String(x.individual_id),x])
-    );
+    /* V31: a line belongs to a code. A line whose code is no longer active stays with the person's first row. */
+    const oldLineOf=financeQ2DMatchLines(assignments||[],existingLinesRes.data||[]);
 
     const team=financeQ2DTeamCounts(
       executionRows,
@@ -19168,7 +19230,7 @@ async function financeQ2DLoadCandidates(batch){
       const pos=positionMap.get(key)||{};
       const ex=executionMap.get(String(a.assignment_id))||null;
       const worker=workerMap.get(key)||{};
-      const old=existingMap.get(key)||null;
+      const old=oldLineOf.get(String(a.assignment_id||key))||null;
       const gov=govNameMap.get(String(a.governorate_name||'').trim())||{};
 
       const contract=
@@ -19209,6 +19271,7 @@ async function financeQ2DLoadCandidates(batch){
       );
 
       return {
+        k:String(a.assignment_id||key),
         assignment_id:a.assignment_id,
         individual_id:a.individual_id,
         full_name:a.individual_name||pos.full_name||'—',
@@ -19256,7 +19319,7 @@ async function financeQ2DLoadCandidates(batch){
     financeQ2D.selected=new Set(
       financeQ2D.candidates
         .filter(x=>x.existing_line_id)
-        .map(x=>String(x.individual_id))
+        .map(x=>x.k)
     );
 
     financeQ2D.candidates.sort((a,b)=>{
@@ -19275,6 +19338,7 @@ async function financeQ2DLoadCandidates(batch){
         .localeCompare(String(b.full_name||''),'ar');
     });
 
+    financeQ2DMarkTwoCodes(financeQ2D.candidates);
     return financeQ2D.candidates;
 
   }finally{
@@ -19318,8 +19382,8 @@ function financeQ2DFiltered(){
   });
 }
 
-function financeQ2DToggleRow(individualId,checked){
-  const key=String(individualId);
+function financeQ2DToggleRow(k,checked){
+  const key=String(k);
 
   if(checked){
     financeQ2D.selected.add(key);
@@ -19328,12 +19392,14 @@ function financeQ2DToggleRow(individualId,checked){
   }
 
   const n=document.getElementById('q2d_selected_count');
-  if(n) n.textContent=String(financeQ2D.selected.size);
+  if(n) n.textContent=String(financeQ2DPeople(financeQ2DSelectedRows()));
+  const r=(financeQ2D.candidates||[]).find(x=>x.k===key);
+  if(r?.two_codes) financeQ2DRefreshAfter(r);
 }
 
 function financeQ2DToggleVisible(checked){
   for(const r of financeQ2DFiltered()){
-    const key=String(r.individual_id);
+    const key=r.k;
 
     if(checked){
       financeQ2D.selected.add(key);
@@ -19358,17 +19424,17 @@ function financeQ2DChangeFilters(){
   renderFinanceQ2DWorkerGrid();
 }
 
-function financeQ2DReadRow(individualId){
+function financeQ2DReadRow(k){
   const r=(financeQ2D.candidates||[])
-    .find(x=>String(x.individual_id)===String(individualId));
+    .find(x=>x.k===String(k));
 
   if(!r) return null;
 
-  const target=document.getElementById(`q2d_target_${individualId}`);
-  const rate=document.getElementById(`q2d_rate_${individualId}`);
-  const note=document.getElementById(`q2d_note_${individualId}`);
+  const target=document.getElementById(`q2d_target_${k}`);
+  const rate=document.getElementById(`q2d_rate_${k}`);
+  const note=document.getElementById(`q2d_note_${k}`);
 
-  const transport=document.getElementById(`q2d_transport_${individualId}`);
+  const transport=document.getElementById(`q2d_transport_${k}`);
 
   if(target) r.target=Math.max(0,financeQ2DNumber(target.value));
   if(rate) r.unit_rate=Math.max(0,financeQ2DNumber(rate.value));
@@ -19383,16 +19449,18 @@ function financeQ2DApplyTransport(){
   if(raw==='') return showToast('اكتب قيمة الانتقالات','danger');
   const value=finRound(raw);
   if(!(value>=0)) return showToast('قيمة غير صحيحة','danger');
-  const selected=(financeQ2D.candidates||[])
-    .filter(r=>financeQ2D.selected.has(String(r.individual_id)));
+  const selected=financeQ2DSelectedRows();
   if(!selected.length) return showToast('حدد فردًا واحدًا على الأقل','danger');
+  const done=new Set();
   for(const r of selected){
-    financeQ2DReadRow(r.individual_id);
-    r.transport=value;
+    financeQ2DReadRow(r.k);
+    const p=String(r.individual_id);
+    r.transport=done.has(p)?0:value;   // once per person, even with two codes
+    done.add(p);
     r.cap_excess=0; r.capped_from=null;
   }
   renderFinanceQ2DWorkerGrid();
-  showToast(`✅ تم تطبيق الانتقالات على ${selected.length} فرد — احفظ الدفعة للتثبيت`,'success');
+  showToast(`✅ تم تطبيق الانتقالات على ${done.size} فرد — احفظ الدفعة للتثبيت`,'success');
 }
 
 /* الحد الأقصى للفرد في الدفعة: لو إجمالي الفرد (المكافأة + الانتقالات) أكبر من الحد
@@ -19418,18 +19486,20 @@ function financeQ2DCapNote(r){
 function financeQ2DApplyCapBulk(){
   const cap=finRound(document.getElementById('q2d_bulk_cap')?.value||0);
   if(!(cap>0)) return showToast('اكتب قيمة الحد الأقصى للفرد','danger');
-  const selected=(financeQ2D.candidates||[])
-    .filter(r=>financeQ2D.selected.has(String(r.individual_id)));
+  const selected=financeQ2DSelectedRows();
   if(!selected.length) return showToast('حدد فردًا واحدًا على الأقل','danger');
-  let capped=0;
+  const cappedPeople=new Set(),left=new Map();
   for(const r of selected){
-    financeQ2DReadRow(r.individual_id);
-    if(financeQ2DApplyCapToRow(r,cap)) capped++;
+    financeQ2DReadRow(r.k);
+    const p=String(r.individual_id),room=left.has(p)?left.get(p):cap;   // the cap is for the person's total
+    if(financeQ2DApplyCapToRow(r,room)) cappedPeople.add(p);
+    left.set(p,Math.max(0,finRound(room-finRound(r.amount||0)-finRound(r.transport||0))));
   }
+  const capped=cappedPeople.size;
   renderFinanceQ2DWorkerGrid();
   showToast(
     capped
-      ?`✅ اتطبق الحد على ${capped} فرد من ${selected.length} — احفظ الدفعة للتثبيت`
+      ?`✅ اتطبق الحد على ${capped} فرد من ${financeQ2DPeople(selected)} — احفظ الدفعة للتثبيت`
       :`لا يوجد فرد من المحددين تجاوز ${v11Money(cap)}`,
     capped?'success':'info'
   );
@@ -19447,8 +19517,7 @@ function financeQ2DApplySelected(){
     document.getElementById('q2d_bulk_target')?.value
   );
 
-  const selected=(financeQ2D.candidates||[])
-    .filter(r=>financeQ2D.selected.has(String(r.individual_id)));
+  const selected=financeQ2DSelectedRows();
 
   if(!selected.length){
     return showToast('حدد فردًا واحدًا على الأقل','danger');
@@ -19463,10 +19532,9 @@ function financeQ2DApplySelected(){
     return showToast('أدخل القيمة أو النسبة المطلوبة','danger');
   }
 
-  let applied=0;
 
   for(const r of selected){
-    financeQ2DReadRow(r.individual_id);
+    financeQ2DReadRow(r.k);
 
     if(method==='percentage_target' && targetOverride>0){
       r.target=targetOverride;
@@ -19481,33 +19549,34 @@ function financeQ2DApplySelected(){
     r.percentage=method.startsWith('percentage_')?primary:0;
     r.amount=financeQ2DCalculate(r,method,primary,secondary);
     r.cap_excess=0; r.capped_from=null;
-    applied++;
   }
 
+  const two=financeQ2DTwoLines(selected);
   renderFinanceQ2DWorkerGrid();
 
   showToast(
-    `✅ تم تطبيق ${financeQ2DMethodAr(method)} على ${applied} فرد`,
-    'success'
+    `✅ تم تطبيق ${financeQ2DMethodAr(method)} على ${financeQ2DPeople(selected)} فرد`
+      +(two.length?` — انتبه: ${two.length} فرد له سطرين بكودين`:''),
+    two.length?'warning':'success'
   );
 }
 
-function financeQ2DUpdateSingleAmount(individualId){
-  const r=financeQ2DReadRow(individualId);
+function financeQ2DUpdateSingleAmount(k){
+  const r=financeQ2DReadRow(k);
   if(!r) return;
 
-  const method=document.getElementById(`q2d_method_${individualId}`)?.value
+  const method=document.getElementById(`q2d_method_${k}`)?.value
     || r.calc_method
     || 'manual';
 
   const value=financeQ2DNumber(
-    document.getElementById(`q2d_value_${individualId}`)?.value
+    document.getElementById(`q2d_value_${k}`)?.value
   );
 
   r.calc_method=method;
   r.calc_input_value=value;
   r.cap_excess=0; r.capped_from=null;
-  const capNoteEl=document.getElementById(`q2d_cap_${individualId}`);
+  const capNoteEl=document.getElementById(`q2d_cap_${k}`);
   if(capNoteEl) capNoteEl.innerHTML='';
 
   if(method.startsWith('percentage_')){
@@ -19523,23 +19592,19 @@ function financeQ2DUpdateSingleAmount(individualId){
     r.unit_rate
   );
 
-  const amountEl=document.getElementById(`q2d_amount_${individualId}`);
+  const amountEl=document.getElementById(`q2d_amount_${k}`);
   if(amountEl){
     amountEl.textContent=v11Money(r.amount);
   }
-  const totalEl=document.getElementById(`q2d_total_${individualId}`);
+  const totalEl=document.getElementById(`q2d_total_${k}`);
   if(totalEl){
     totalEl.textContent=v11Money(finRound(r.amount)+finRound(r.transport||0));
   }
 
-  const afterEl=document.getElementById(`q2d_after_${individualId}`);
-  if(afterEl){
-    const batch=(financeQ1.batches||[])
-      .find(x=>String(x.id)===String(financeQ2D.batchId));
-    const projected=financeQ2JProjectedRemaining(batch,r);
-    afterEl.textContent=v11Money(projected);
-    afterEl.className=projected<0?'money-negative':'money-positive';
+  if(r.two_codes && finRound(r.transport||0)>0 && financeQ2DRowsOf(r).some(x=>x!==r && finRound(x.transport||0)>0)){
+    showToast(`انتقالات ${r.full_name} مسجلة على كوده الآخر (${r.other_codes}). تُحسب مرة واحدة للشخص.`,'danger');
   }
+  financeQ2DRefreshAfter(r);
 }
 
 function renderFinanceQ2DWorkerGrid(){
@@ -19553,9 +19618,11 @@ function renderFinanceQ2DWorkerGrid(){
   const rows=financeQ2DFiltered();
   const allVisibleChecked=
     rows.length>0 &&
-    rows.every(r=>financeQ2D.selected.has(String(r.individual_id)));
+    rows.every(r=>financeQ2D.selected.has(r.k));
 
+  const twoPeople=financeQ2DPeople((financeQ2D.candidates||[]).filter(r=>r.two_codes));
   box.innerHTML=`
+    ${twoPeople?`<div class="notice-box warning" style="margin-bottom:8px;">👥 ${twoPeople} فرد له كودان في هذا المشروع: سطر لكل كود، والرصيد السابق والمتبقي والانتقالات مرة واحدة للشخص.</div>`:''}
     <div class="table-wrap" style="max-height:520px;">
       <table style="font-size:12px;min-width:2050px;">
         <thead>
@@ -19591,7 +19658,7 @@ function renderFinanceQ2DWorkerGrid(){
         </thead>
         <tbody>
           ${rows.map(r=>{
-            const selected=financeQ2D.selected.has(String(r.individual_id));
+            const selected=financeQ2D.selected.has(r.k);
             const value=
               r.calc_method?.startsWith('percentage_')
                 ? r.percentage
@@ -19608,7 +19675,7 @@ function renderFinanceQ2DWorkerGrid(){
                   <input type="checkbox"
                          ${selected?'checked':''}
                          onchange="financeQ2DToggleRow(
-                           ${jsa(r.individual_id)},
+                           ${jsa(r.k)},
                            this.checked
                          )">
                 </td>
@@ -19623,12 +19690,13 @@ function renderFinanceQ2DWorkerGrid(){
                 <td class="nums">${esc(r.worker_code||'—')}</td>
                 <td class="nums"><strong>${esc(r.slot_code||'—')}</strong></td>
                 <td class="nums">${esc(r.national_id||'—')}</td>
-                <td><strong>${esc(r.full_name||'—')}</strong></td>
+                <td><strong>${esc(r.full_name||'—')}</strong>
+                  ${r.two_codes?`<div><span class="badge badge-amber" style="white-space:nowrap;" title="${esc('كوده الآخر: '+r.other_codes)}">👥 كودين</span></div>`:''}</td>
                 <td>${financeQ2DRoleAr(r.role)}</td>
                 <td>${v11ContractLabel(r.contract_type)}</td>
 
                 <td>
-                  <input id="q2d_target_${r.individual_id}"
+                  <input id="q2d_target_${r.k}"
                          type="number"
                          class="input"
                          min="0"
@@ -19645,7 +19713,7 @@ function renderFinanceQ2DWorkerGrid(){
                 </td>
 
                 <td>
-                  <input id="q2d_rate_${r.individual_id}"
+                  <input id="q2d_rate_${r.k}"
                          type="number"
                          class="input"
                          min="0"
@@ -19659,14 +19727,14 @@ function renderFinanceQ2DWorkerGrid(){
                 <td class="nums">${v11Money(r.paid)}</td>
 
                 <td class="nums ${r.remaining<0?'money-negative':'money-positive'}">
-                  <strong>${v11Money(r.remaining)}</strong>
+                  ${r.balance_with?`<div class="subtle" style="font-size:11px;">محسوب مع كود ${esc(r.balance_with)}</div>`:`<strong>${v11Money(r.remaining)}</strong>`}
                 </td>
 
                 <td>
-                  <select id="q2d_method_${r.individual_id}"
+                  <select id="q2d_method_${r.k}"
                           class="input"
                           style="width:155px;"
-                          onchange="financeQ2DUpdateSingleAmount(${jsa(r.individual_id)})">
+                          onchange="financeQ2DUpdateSingleAmount(${jsa(r.k)})">
                     ${[
                       ['fixed','مبلغ ثابت'],
                       ['percentage_entitlement','% من الاستحقاق'],
@@ -19686,24 +19754,24 @@ function renderFinanceQ2DWorkerGrid(){
                 </td>
 
                 <td>
-                  <input id="q2d_value_${r.individual_id}"
+                  <input id="q2d_value_${r.k}"
                          type="number"
                          class="input"
                          min="0"
                          step="0.01"
                          value="${value||''}"
                          style="width:90px;"
-                         onchange="financeQ2DUpdateSingleAmount(${jsa(r.individual_id)})">
+                         onchange="financeQ2DUpdateSingleAmount(${jsa(r.k)})">
                 </td>
 
                 <td class="nums">
-                  <strong id="q2d_amount_${r.individual_id}">
+                  <strong id="q2d_amount_${r.k}">
                     ${v11Money(r.amount)}
                   </strong>
                 </td>
 
                 <td>
-                  <input id="q2d_transport_${r.individual_id}"
+                  <input id="q2d_transport_${r.k}"
                          type="number"
                          class="input"
                          min="0"
@@ -19711,25 +19779,25 @@ function renderFinanceQ2DWorkerGrid(){
                          value="${financeQ2DNumber(r.transport)||''}"
                          placeholder="0"
                          style="width:85px;"
-                         onchange="financeQ2DUpdateSingleAmount(${jsa(r.individual_id)})">
+                         onchange="financeQ2DUpdateSingleAmount(${jsa(r.k)})">
                 </td>
 
                 <td class="nums">
-                  <strong id="q2d_total_${r.individual_id}">
+                  <strong id="q2d_total_${r.k}">
                     ${v11Money(finRound(r.amount)+finRound(r.transport||0))}
                   </strong>
-                  <div id="q2d_cap_${r.individual_id}">${financeQ2DCapNote(r)}</div>
+                  <div id="q2d_cap_${r.k}">${financeQ2DCapNote(r)}</div>
                 </td>
 
                 <td class="nums">
-                  <strong id="q2d_after_${r.individual_id}"
+                  <strong id="q2d_after_${r.k}"
                           class="${projected<0?'money-negative':'money-positive'}">
                     ${v11Money(projected)}
                   </strong>
                 </td>
 
                 <td>
-                  <input id="q2d_note_${r.individual_id}"
+                  <input id="q2d_note_${r.k}"
                          class="input"
                          value="${esc(r.notes||'')}"
                          placeholder="اختياري"
@@ -19789,7 +19857,7 @@ function financeQ2DRenderBuilder(batch){
         <div class="badge badge-navy">
           المحددون:
           <span id="q2d_selected_count" class="nums">
-            ${financeQ2D.selected.size}
+            ${financeQ2DPeople(financeQ2DSelectedRows())}
           </span>
         </div>
       </div>
@@ -20036,6 +20104,8 @@ async function financeQ2DRefreshTotals(batch){
     const positive=(sheet.lines||[])
       .filter(x=>Number(x.amount||0)>0);
 
+    const people=financeQ2DPeople(positive);   // a worker with two codes is one person
+
     const amount=positive.reduce(
       (s,x)=>s+Number(x.amount||0),0
     );
@@ -20047,7 +20117,7 @@ async function financeQ2DRefreshTotals(batch){
     const {data,error}=await sb
       .from('project_payment_batch_sheets_v11')
       .update({
-        total_people:positive.length,
+        total_people:people,
         total_amount:Number(amount.toFixed(2)),
         paid_amount:0,
         payment_status:status,
@@ -20060,7 +20130,7 @@ async function financeQ2DRefreshTotals(batch){
 
     if(error) throw error;
 
-    totalPeople+=positive.length;
+    totalPeople+=people;
     totalAmount+=amount;
 
     Object.assign(sheet,data);
@@ -20090,6 +20160,33 @@ async function financeQ2DRefreshTotals(batch){
   return data;
 }
 
+function financeQ2DReadCalc(r){
+  financeQ2DReadRow(r.k);
+
+  const valueEl=document.getElementById(`q2d_value_${r.k}`);
+  const methodEl=document.getElementById(`q2d_method_${r.k}`);
+
+  if(methodEl){
+    r.calc_method=methodEl.value||r.calc_method||'manual';
+  }
+
+  const rowValue=financeQ2DNumber(valueEl?.value);
+  r.calc_input_value=rowValue;
+
+  if(!(Number(r.cap_excess||0)>0) && (rowValue>0 || r.calc_method==='production')){
+    r.amount=financeQ2DCalculate(
+      r,
+      r.calc_method,
+      rowValue,
+      r.unit_rate
+    );
+
+    if(r.calc_method.startsWith('percentage_')){
+      r.percentage=rowValue;
+    }
+  }
+}
+
 async function financeQ2DSaveBatch(batchId){
   const batch=(financeQ1.batches||[])
     .find(x=>String(x.id)===String(batchId));
@@ -20105,8 +20202,15 @@ async function financeQ2DSaveBatch(batchId){
     );
   }
 
-  const selected=(financeQ2D.candidates||[])
-    .filter(r=>financeQ2D.selected.has(String(r.individual_id)));
+  const selected=financeQ2DSelectedRows();
+  /* What is on screen now, before anything is written. */
+  for(const r of selected) financeQ2DReadCalc(r);
+  const two=financeQ2DTwoLines(selected);
+  const twiceMoved=two.find(x=>x.filter(r=>finRound(r.transport||0)>0).length>1);
+  if(twiceMoved) return showToast(`انتقالات ${twiceMoved[0].full_name} مكتوبة على الكودين. تُحسب مرة واحدة للشخص، امسحها من أحدهما.`,'danger');
+  if(two.length && !confirm(`${two.length} فرد له سطرين في هذه الدفعة (سطر لكل كود):\n`
+    +two.slice(0,15).map(x=>`• ${x[0].full_name}: ${x.map(r=>`كود ${r.slot_code||'—'} = ${v11Money(finRound(r.amount||0)+finRound(r.transport||0))}`).join('، ')}`).join('\n')
+    +(two.length>15?`\n… و${two.length-15} غيرهم`:'')+'\n\nتأكيد الحفظ بالسطرين؟')) return;
 
   try{
     const sheets=await financeQ2DEnsureSheets(batch,selected.map(r=>r.contract_type));
@@ -20114,20 +20218,25 @@ async function financeQ2DSaveBatch(batchId){
       sheets.map(s=>[String(s.employee_type),s])
     );
 
-    const selectedIds=new Set(
-      selected.map(x=>String(x.individual_id))
-    );
-
     const {data:storedLines,error:storedErr}=await sb
       .from('project_payment_batch_lines_v11')
-      .select('id,individual_id,payment_record_id,advance_record_id')
+      .select('id,individual_id,assignment_id,created_by,payment_record_id,advance_record_id')
       .eq('batch_id',batch.id)
       .eq('line_kind','field');
 
     if(storedErr) throw storedErr;
 
+    /* The stored line of each selected row. A second code left without a value loses its line. */
+    const lineOf=financeQ2DMatchLines(
+      (financeQ2D.candidates||[]).map(r=>({assignment_id:r.assignment_id,individual_id:r.individual_id,slot_code:r.slot_code})),
+      storedLines||[]
+    );
+    const keep=new Set(selected
+      .filter(r=>!r.two_codes || finRound(r.amount||0)+finRound(r.transport||0)>0)
+      .map(r=>String(lineOf.get(r.k)?.id||'')));
+
     const stale=(storedLines||[]).filter(x=>
-      !selectedIds.has(String(x.individual_id)) &&
+      !keep.has(String(x.id)) &&
       !x.payment_record_id &&
       !x.advance_record_id
     );
@@ -20143,31 +20252,6 @@ async function financeQ2DSaveBatch(batchId){
     const payloads=[];
 
     for(const r of selected){
-      financeQ2DReadRow(r.individual_id);
-
-      const valueEl=document.getElementById(`q2d_value_${r.individual_id}`);
-      const methodEl=document.getElementById(`q2d_method_${r.individual_id}`);
-
-      if(methodEl){
-        r.calc_method=methodEl.value||r.calc_method||'manual';
-      }
-
-      const rowValue=financeQ2DNumber(valueEl?.value);
-      r.calc_input_value=rowValue;
-
-      if(!(Number(r.cap_excess||0)>0) && (rowValue>0 || r.calc_method==='production')){
-        r.amount=financeQ2DCalculate(
-          r,
-          r.calc_method,
-          rowValue,
-          r.unit_rate
-        );
-
-        if(r.calc_method.startsWith('percentage_')){
-          r.percentage=rowValue;
-        }
-      }
-
       if(r.amount<=0 && !(Number(r.transport||0)>0)){
         continue;
       }
@@ -20192,7 +20276,10 @@ async function financeQ2DSaveBatch(batchId){
         );
       }
 
+      const stored=lineOf.get(r.k);
+
       payloads.push({
+        id:stored?.id||crypto.randomUUID(),
         batch_id:batch.id,
         sheet_id:sheet.id,
         individual_id:r.individual_id,
@@ -20233,7 +20320,7 @@ async function financeQ2DSaveBatch(batchId){
 
         updated_by:profile.id,
         updated_at:new Date().toISOString(),
-        created_by:r.existing_line_id?undefined:profile.id
+        created_by:stored?stored.created_by:profile.id
       });
     }
 
@@ -20254,7 +20341,7 @@ async function financeQ2DSaveBatch(batchId){
       .from('project_payment_batch_lines_v11')
       .upsert(
         payloads,
-        {onConflict:'batch_id,individual_id'}
+        {onConflict:'id'}
       )
       .select('id,individual_id,amount');
 
@@ -20908,9 +20995,9 @@ async function finOvLoad(proj,pos,batches,once=loadOnceV29()){
     finFactorsRes(proj.id,cycleId),
     finRatesRes(proj.id,cycleId),
     fetchAllPagedV11(o=>sb.from('assignments')
-      .select('id,individual_id',o).eq('project_id',proj.id).order('id')),
+      .select('id,individual_id,role',o).eq('project_id',proj.id).order('id')),
     fetchAllPagedV11(o=>sb.from('financial_ledger')
-      .select('id,individual_id,amount,entry_type',o).eq('project_id',proj.id)
+      .select('id,individual_id,assignment_id,amount,entry_type',o).eq('project_id',proj.id)
       .in('entry_type',['fieldwork','transport']).in('status',['approved','posted','paid']).order('id'))
   ]);
   freeP.catch(()=>{});
@@ -20945,12 +21032,17 @@ async function finOvLoad(proj,pos,batches,once=loadOnceV29()){
     ratesRes?.error?[]:ratesRes?.data,asgRes?.error?[]:asgRes?.data);
   if(fieldLedgerRes.error) throw fieldLedgerRes.error;
   const fieldLedger=new Map(),transportLedger=new Map();
+  /* V31: live production covers researcher codes only; recorded work on another code (reviewer…) is kept. */
+  const roleOf=new Map((asgRes?.data||[]).map(a=>[String(a.id),a.role])),otherCodes=new Map();
   for(const l of own('ledger',fieldLedgerRes.data||[])){
     const k=String(l.individual_id||'');
     if(!k) continue;
     const m=l.entry_type==='transport'?transportLedger:fieldLedger;
     m.set(k,Number(m.get(k)||0)+Number(l.amount||0));
+    const role=roleOf.get(String(l.assignment_id||''));
+    if(l.entry_type==='fieldwork' && role && role!=='researcher') otherCodes.set(k,Number(otherCodes.get(k)||0)+Number(l.amount||0));
   }
+  live.otherCodes=otherCodes;
   return finOvCompute(await posP,batches,lines,sheets,advances,live,fieldLedger,transportLedger);
 }
 
@@ -21133,7 +21225,7 @@ function finOvCompute(pos,batches,lines,sheets,advances,live,fieldLedger,transpo
     const other=recordedAll-recorded-transportRec;
     const lp=live?.byPerson?.get(id);
     const isLive=!!(lp && live.priced);
-    const P=isLive?lp.amount:recorded;
+    const P=isLive?lp.amount+Number(live.otherCodes?.get(id)||0):recorded;
     const E=P+T+other+transportRec;
     const A=Number(advPaid.get(id)||0);
     const Y=Number(x.payments_total||0);
@@ -21148,6 +21240,7 @@ function finOvCompute(pos,batches,lines,sheets,advances,live,fieldLedger,transpo
       governorate_name:x.governorate_name||'',
       governorate_code:x.governorate_code||'',
       role:x.slot_role||w.role||'',
+      roles:x.slot_roles||null,
       contract_type:x.contract_type||w.contract||'',
       production:r2(P),
       production_live:isLive,
@@ -21436,7 +21529,7 @@ function finOvRenderWorkers(){
             <td class="nums fin-bal ${neg(w.actual)}" ${w.is_admin?'title="إداري: ما صدر له في الكشوف ولم يُصرف بعد"':''}>${finOvMoney(w.actual)}</td>
             <td class="nums fin-bal ${neg(w.expected)}" ${w.is_admin?'title="إداري: لا يوجد مبلغ محدد مسبقًا"':''}>${w.expected<-0.009?'🔴 ':''}${finOvMoney(w.expected)}</td>
             <td>${esc(w.governorate_name||'—')}</td>
-            <td>${esc(finRoleAr(w.role))}
+            <td>${esc(w.roles?.length>1?w.roles.map(finRoleAr).join(' + '):finRoleAr(w.role))}
               ${w.structure_code?`<div class="subtle nums">كود البحث: ${esc(w.structure_code)}</div>`:''}</td>
             <td>${v11ContractLabel(w.contract_type)}
               ${finWorkerIdLine(w)}</td>
@@ -21524,7 +21617,7 @@ function finOvReportTables(){
     })),
     workers:finOvFilteredWorkers().map(w=>({
       'الاسم':w.full_name,'المحافظة':w.governorate_name,
-      'الوظيفة بالبحث':w.role?finRoleAr(w.role):'','كود البحث':w.structure_code||'','إداري':w.is_admin?'نعم':'',
+      'الوظيفة بالبحث':w.roles?.length>1?w.roles.map(finRoleAr).join(' + '):w.role?finRoleAr(w.role):'','كود البحث':w.structure_code||'','إداري':w.is_admin?'نعم':'',
       'التعاقد':v11ContractLabel(w.contract_type),
       'كود الموظف / الرقم القومي':finWorkerId(w).value,
       'استحقاق الإنتاج':w.production,'مصدر الإنتاج':w.production_live?'تلقائي من التنفيذ':'من الدفعات',
@@ -24560,7 +24653,7 @@ function finSettlementRender(proj){
   const unpaidNote=r=>cyc&&r.earlier_unpaid>0?`<div class="subtle" style="color:#B7791F;">له ${v11Money(r.earlier_unpaid)} لم تُصرف في تسوية دورة سابقة</div>`:'';
   const sum=(list,k)=>list.reduce((a,r)=>a+Number(r[k]||0),0);
   const allChecked=payable.length>0 && payable.every(r=>financeQ2F.selected.has(String(r.individual_id)));
-  const roleCell=r=>`${esc(r.role?finRoleAr(r.role):'—')}${r.structure_code?`<div class="subtle nums">كود البحث: ${esc(r.structure_code)}</div>`:''}`;
+  const roleCell=r=>`${esc(r.slot_roles?.length>1?r.slot_roles.map(finRoleAr).join(' + '):r.role?finRoleAr(r.role):'—')}${r.structure_code?`<div class="subtle nums">كود البحث: ${esc(r.structure_code)}</div>`:''}`;
   const formsTitle=r=>esc(`كامل ${r.forms.full} · جزئي ${r.forms.partial} · مستبعد ${r.forms.excluded}`);
 
   box.innerHTML=`
@@ -25953,7 +26046,7 @@ async function financeQ2D2GetOrCreateDocument(
 
   if(findErr) throw findErr;
 
-  const totalPeople=lines.length;
+  const totalPeople=financeQ2DPeople(lines);
   const totalAmount=lines.reduce(
     (s,x)=>s+Number(x.amount||0),0
   );
@@ -26257,7 +26350,7 @@ async function financeQ2D2IssueBatch(batchId){
         .update({
           issued_document_id:primaryDoc?.id||null,
           payment_status:'under_review',
-          total_people:lines.length,
+          total_people:financeQ2DPeople(lines),
           total_amount:Number(
             lines.reduce((s,x)=>s+Number(x.amount||0),0).toFixed(2)
           ),
@@ -27496,12 +27589,13 @@ function financeAuditKBuild(d){
       );
     }
 
-    if(financeAuditKNum(s.total_people)!==lines.length){
+    const sheetPeople=financeQ2DPeople(lines);
+    if(financeAuditKNum(s.total_people)!==sheetPeople){
       financeAuditKAdd(
         rows,'WARNING','SHEET_PEOPLE_MISMATCH','كشوف',
         `${batch.batch_code||''} / ${financeQ2EmployeeTypeAr(s.employee_type)}`,
-        'عدد أفراد الكشف لا يساوي عدد السطور.',
-        financeAuditKNum(s.total_people),lines.length
+        'عدد أفراد الكشف لا يساوي عدد الأفراد الفعلي في سطوره.',
+        financeAuditKNum(s.total_people),sheetPeople
       );
     }
 
@@ -27939,6 +28033,10 @@ async function exportComprehensiveFinancialReportV11(projectId){
     for(const k of ['full','partial','excluded']) factors[k].factor=Number(researcherEff[k]||0);
     const researcherRate=Number(finOvLevelRate(d.rates||[],'researcher')?.amount||0);
 
+    const activeCodes=new Map();
+    for(const a of d.assignments||[]) if(a.status==='active'){
+      const k=String(a.individual_id||''); activeCodes.set(k,[...(activeCodes.get(k)||[]),a]);
+    }
     const execByIndividual=new Map();
     for(const e of d.execution||[]){
       const a=assignmentById.get(String(e.researcher_assignment_id||''));
@@ -28007,6 +28105,7 @@ async function exportComprehensiveFinancialReportV11(projectId){
       const gov=govMap.get(String(slot.governorate_id||person.governorate_id||''))||{};
       const ex=execByIndividual.get(id)||{};
       const lg=ledgerByPerson.get(id)||{};
+      const codes=activeCodes.get(id)?.length>1?activeCodes.get(id):[assignment];
       const bt=batchByPerson.get(id)||{};
       const contract=person.contract_type||pos.contract_type||'';
       const workerCode=['internal','outsourced'].includes(contract)
@@ -28017,10 +28116,10 @@ async function exportComprehensiveFinancialReportV11(projectId){
         'كود المحافظة':gov.code!=null?String(gov.code).padStart(2,'0'):'',
         'المحافظة':gov.name||'',
         'الرقم الكودي':workerCode,
-        'كود الهيكل':String(slot.code||''),
+        'كود الهيكل':codes.map(a=>String(slotMap.get(String(a.slot_id||''))?.code||'')).filter(Boolean).join(' + '),
         'الرقم القومي':String(person.national_id||pos.national_id||''),
         'الاسم':person.full_name||pos.full_name||'',
-        'الصفة':financeQ2DRoleAr(assignment.role),
+        'الصفة':[...new Set(codes.map(a=>financeQ2DRoleAr(a.role)))].join(' + '),
         'نوع التعاقد':v11ContractLabel(contract),
         'المستهدف المسند':financeReportJNumber(ex.target_count),
         'الإنتاج المالي المرجح':financeReportJNumber(ex.production),
@@ -31681,11 +31780,11 @@ async function loadSeatingReviewRows(){
 }
 function seatingReviewButtons(r){
   const id=r.id;
-  if(r.dual) return `<div><span class="badge badge-amber">🔗 ربط بمشروعين</span></div>
+  if(r.dual) return `<div><span class="badge badge-amber">${r.same_project?'👥 وظيفة إضافية في نفس المشروع':'🔗 ربط بمشروعين'}</span></div>
     <small>${esc(r.start_date||'')} – ${esc(r.end_date||'—')}</small>
     ${r.dual_with?`<div class="subtle">متسكن أيضًا في: ${esc(r.dual_with)}</div>`:''}
     ${r.status==='pending'?(r.can_approve&&['admin','project_manager'].includes(profile.role)?`
-    <button class="btn btn-success btn-sm" onclick="decideDualV23(${jsa(id)},true)">اعتماد الربط</button>
+    <button class="btn btn-success btn-sm" onclick="decideDualV23(${jsa(id)},true)">${r.same_project?'اعتماد الوظيفة الإضافية':'اعتماد الربط'}</button>
     <button class="btn btn-danger-outline btn-sm" onclick="decideDualV23(${jsa(id)},false)">رفض</button>`
       :'<span class="badge badge-muted">بانتظار مشرف المشروع أو المشرف العام</span>'):esc(v11ReqStatus(r.status))}`;
   const editable=r.status==='pending' && (r.regional || (profile.role!=='region' && r.can_approve));
@@ -31709,34 +31808,35 @@ async function decideDualV23(id,approve){
   const r=seatingReviewRows.get(id); if(!r) return showToast('حدّث الصفحة','danger');
   let note=null;
   if(approve){
-    if(!confirm(`اعتماد ربط «${r.individual||''}» بكود ${r.code||''} في «${r.project||''}» مع استمراره في مشروعه الحالي؟\nسيُنشأ التسكين فورًا.`)) return;
+    if(!confirm(`${r.same_project?'اعتماد وظيفة إضافية لـ':'اعتماد ربط '}«${r.individual||''}» بكود ${r.code||''} في «${r.project||''}» مع استمراره في ${r.same_project?'كوده الحالي':'مشروعه الحالي'}؟\nسيُنشأ التسكين فورًا.`)) return;
   }else{
     note=prompt('سبب الرفض (5 أحرف على الأقل)'); if(note===null) return;
     if(note.trim().length<5) return showToast('اكتب سبب الرفض','danger');
   }
   try{
     await saveSeatingReview(r,approve?'final_approve':'final_reject',{p_reason:note});
-    showToast(approve?'✅ تم اعتماد الربط وإنشاء التسكين':'تم رفض الطلب','success');
+    showToast(approve?'✅ تم الاعتماد وإنشاء التسكين':'تم رفض الطلب','success');
   }catch(e){showToast(e.message,'danger');}
 }
 
 /* V23: request to seat an already-seated worker in a second project at the same time. */
-let dualV23={workers:[],slots:[]};
-async function openDualRequestV23(workerId=null){
+let dualV23={workers:[],slots:[],same:false};
+/* V31: same=true asks for a second code in the worker's own project. */
+async function openDualRequestV23(workerId=null,same=false){
   if(!['admin','project_manager','region','office'].includes(profile.role)) return showToast('غير مصرح','danger');
   try{ dualV23.workers=await callRPC('get_dual_workers_v23',{})||[]; }
   catch(e){ return showToast(e.message,'danger'); }
-  dualV23.slots=[];
+  dualV23.slots=[]; dualV23.same=same===true;
   if(workerId&&!dualV23.workers.some(w=>String(w.id)===String(workerId))) return showToast('المشتغل غير متسكن حاليًا، أو مرتبط بمشروعين بالفعل','danger');
   showModal('dualRequestV23',`<div class="modal-box modal-xl">
-    <h3>🔗 طلب ربط مشتغل بمشروع إضافي</h3>
-    <p class="sub">لمشتغل متسكن في مشروع ومطلوب في مشروع تاني في نفس الفترة. موافقة مشرف المشروع المطلوب أو المشرف العام تكفي، والحد الأقصى مشروعان في نفس الوقت.</p>
+    <h3>${dualV23.same?'👥 طلب وظيفة إضافية في نفس المشروع':'🔗 طلب ربط مشتغل بمشروع إضافي'}</h3>
+    <p class="sub">${dualV23.same?'لمشتغل هيشتغل بكود ثانٍ في نفس المشروع. موافقة مشرف المشروع أو المشرف العام تكفي، والحد الأقصى تسكينان في نفس الوقت. في الماليات: سطر لكل كود، والرصيد والانتقالات مرة واحدة للشخص.':'لمشتغل متسكن في مشروع ومطلوب في مشروع تاني في نفس الفترة. موافقة مشرف المشروع المطلوب أو المشرف العام تكفي، والحد الأقصى مشروعان في نفس الوقت.'}</p>
     <div class="field" style="margin-bottom:14px;"><label>المشتغل *</label>
       <select id="du_worker" class="input" onchange="dualWorkerChangedV23()"><option value="">${dualV23.workers.length?'— اختر المشتغل —':'— لا يوجد مشتغلون متسكنون ضمن نطاقك —'}</option>
       ${dualV23.workers.map(w=>`<option value="${w.id}">${esc(w.full_name)} — ${esc(govName(w.governorate_id))}</option>`).join('')}</select></div>
     <div id="du_current" class="v11-note" style="display:none;"></div>
     <div class="form-row">
-      <div class="field"><label>المشروع المطلوب *</label><select id="du_project" class="input" disabled onchange="dualProjectChangedV23()"><option value="">— اختر المشتغل أولًا —</option></select></div>
+      <div class="field"><label>${dualV23.same?'المشروع':'المشروع المطلوب'} *</label><select id="du_project" class="input" disabled onchange="dualProjectChangedV23()"><option value="">— اختر المشتغل أولًا —</option></select></div>
       <div class="field"><label>الكود المطلوب *</label><select id="du_slot" class="input" disabled><option value="">— اختر المشروع أولًا —</option></select></div>
     </div>
     <div class="form-row">
@@ -31744,7 +31844,7 @@ async function openDualRequestV23(workerId=null){
       <div class="field"><label>إلى تاريخ *</label><input type="date" id="du_end" class="input" onchange="dualOverlapV23()"></div>
     </div>
     <div id="du_overlap" role="status" class="subtle" style="margin-bottom:10px;"></div>
-    <div class="field" style="margin-bottom:14px;"><label>سبب الربط *</label><textarea id="du_reason" class="input" rows="3" placeholder="10 أحرف على الأقل"></textarea></div>
+    <div class="field" style="margin-bottom:14px;"><label>${dualV23.same?'سبب الوظيفة الإضافية':'سبب الربط'} *</label><textarea id="du_reason" class="input" rows="3" placeholder="10 أحرف على الأقل"></textarea></div>
     <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('dualRequestV23')">إلغاء</button>
       <button class="btn btn-primary" id="du_submit" onclick="submitDualRequestV23()">📨 إرسال الطلب</button></div></div>`);
   const sel=document.getElementById('du_worker');
@@ -31761,12 +31861,13 @@ async function dualWorkerChangedV23(){
   if(!w) return;
   cur.innerHTML=`التسكين الحالي: <strong>${esc(w.project_name)}</strong> · ${slotRoleAr(w.slot_role)} · كود <span class="nums">${esc(w.slot_code)}</span> · من ${esc(w.start_date||'—')} إلى ${esc(w.end_date||'مفتوح')}`;
   try{
-    const rows=await callRPC('get_dual_slots_v23',{p_individual_id:id})||[];
+    const rows=await callRPC(dualV23.same?'get_extra_slots_v31':'get_dual_slots_v23',{p_individual_id:id})||[];
     if(document.getElementById('du_worker')?.value!==id) return;
     dualV23.slots=rows.filter(x=>!x.reason);
     const names=new Map(dualV23.slots.map(x=>[x.project_id,x.project_name]));
     p.innerHTML=names.size?`<option value="">— اختر المشروع —</option>${[...names].map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}`:'<option value="">— لا يوجد كود مطابق —</option>';
     p.disabled=!names.size;
+    if(dualV23.same&&names.size===1){ p.value=[...names.keys()][0]; dualProjectChangedV23(); }
     if(!names.size) cur.innerHTML+=`<div style="color:var(--danger);margin-top:6px;">لا يوجد كود شاغر يطابق المشتغل.${rows.length?' السبب: '+esc([...new Set(rows.map(x=>x.reason))].join(' | ')):''}</div>`;
   }catch(e){ showToast(e.message,'danger'); p.innerHTML='<option value="">تعذر التحميل</option>'; }
 }
@@ -31785,7 +31886,7 @@ function dualOverlapV23(){
   if(!w||!a||!b){ el.textContent=''; return; }
   const from=a>w.start_date?a:w.start_date,to=w.end_date&&w.end_date<b?w.end_date:b;
   const days=Math.round((Date.parse(to)-Date.parse(from))/864e5)+1;
-  el.innerHTML=days>0?`⏱️ فترة التداخل بين المشروعين: <strong>${days} يوم</strong> (من ${esc(from)} إلى ${esc(to)})`:'لا يوجد تداخل في هذه الفترة، فالتسكين العادي يكفي ولا يحتاج طلب ربط.';
+  el.innerHTML=days>0?`⏱️ فترة التداخل بين ${dualV23.same?'الكودين':'المشروعين'}: <strong>${days} يوم</strong> (من ${esc(from)} إلى ${esc(to)})`:'لا يوجد تداخل في هذه الفترة، فالتسكين العادي يكفي ولا يحتاج طلب ربط.';
 }
 async function submitDualRequestV23(){
   const v=i=>document.getElementById(i).value.trim();
@@ -31793,12 +31894,12 @@ async function submitDualRequestV23(){
   if(!v('du_project')) return showToast('اختر المشروع المطلوب','danger');
   if(!v('du_slot')) return showToast('اختر الكود المطلوب','danger');
   if(!v('du_start')||!v('du_end')||v('du_end')<v('du_start')) return showToast('راجع تاريخ البداية والنهاية','danger');
-  if(v('du_reason').length<10) return showToast('اكتب سبب الربط (10 أحرف على الأقل)','danger');
+  if(v('du_reason').length<10) return showToast('اكتب السبب (10 أحرف على الأقل)','danger');
   const btn=document.getElementById('du_submit'); btn.disabled=true;
   try{
-    await callRPC('submit_dual_request_v23',{p_slot_id:v('du_slot'),p_individual_id:v('du_worker'),p_start_date:v('du_start'),p_end_date:v('du_end'),p_reason:v('du_reason')});
+    await callRPC(dualV23.same?'submit_extra_code_request_v31':'submit_dual_request_v23',{p_slot_id:v('du_slot'),p_individual_id:v('du_worker'),p_start_date:v('du_start'),p_end_date:v('du_end'),p_reason:v('du_reason')});
     closeModal('dualRequestV23');
-    showToast('✅ تم إرسال طلب الربط لمشرف المشروع المطلوب والمشرف العام','success');
+    showToast(dualV23.same?'✅ تم إرسال طلب الوظيفة الإضافية لمشرف المشروع والمشرف العام':'✅ تم إرسال طلب الربط لمشرف المشروع المطلوب والمشرف العام','success');
     await refreshPendingCounts();
     if(state.tab==='conflicts') renderConflicts();
   }catch(e){ showToast(e.message,'danger'); btn.disabled=false; }
@@ -32531,9 +32632,10 @@ async function renderConflicts(){
  const dual=(seating||[]).filter(r=>r.dual).sort((a,b)=>(b.status==='pending')-(a.status==='pending'));
  const waiting=dual.filter(r=>r.status==='pending').length;
  const items=d?.items||[];
- c.innerHTML=`<div class="card"><div class="flex-between" style="gap:8px;flex-wrap:wrap"><h2>🔗 طلبات ربط مشتغل بمشروع إضافي ${v11CountChip(waiting)}</h2>
- <button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">+ طلب ربط جديد</button></div>
- <p class="subtle">لتسكين مشتغل في مشروعين بفترة متداخلة. يعتمده مشرف المشروع المطلوب أو المشرف العام، ويصل إشعار لمشرف مشروعه الحالي.</p>
+ c.innerHTML=`<div class="card"><div class="flex-between" style="gap:8px;flex-wrap:wrap"><h2>🔗 طلبات الربط والوظيفة الإضافية ${v11CountChip(waiting)}</h2>
+ <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">+ ربط بمشروع إضافي</button>
+ <button class="btn btn-primary btn-sm" onclick="openDualRequestV23(null,true)">+ وظيفة إضافية في نفس المشروع</button></div></div>
+ <p class="subtle">لتسكين مشتغل في مشروعين، أو بكودين في نفس المشروع، بفترة متداخلة. يعتمده مشرف المشروع المطلوب أو المشرف العام، ويصل إشعار لمشرف مشروعه الحالي عند الربط بمشروع آخر.</p>
  ${!dual.length?'<div class="empty-state">لا توجد طلبات ربط في نطاقك</div>':`<div class="table-wrap"><table>
  <thead><tr><th>المشتغل</th><th>المشروع المطلوب / الكود</th><th>السبب</th><th>مقدم الطلب</th><th>القرار</th></tr></thead><tbody>
  ${dual.map(r=>`<tr class="${v11Notif.activeRequest===r.id?'v11-focused-request':''}"><td><b>${esc(r.individual||'—')}</b></td>
