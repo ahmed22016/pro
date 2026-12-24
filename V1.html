@@ -12449,7 +12449,7 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
     showToast('✅ ' + parts.join(' · '), 'success');
     if(nidChanged){
       const acc = await callRPC('get_worker_account_status_v1',{p_individual_id:workerId}).catch(()=>null);
-      if(acc?.has_account) showToast('⚠️ حساب بوابة المشتغل ما زال بالرقم القومي القديم، والدخول يكون به','warning');
+      if(acc?.has_account) showToast('🔑 حساب بوابة المشتغل اتنقل للرقم القومي الجديد، والدخول بقى به. كلمة السر زي ما هي، إلا لو كانت لسه الكلمة الأولى فبقت Capmas@ + آخر 4 أرقام من الرقم الجديد','warning');
     }
     if(jobChanged || ovrChanged || changes.contract_type){
       const seated=(await loadBlockedSeatedV19(null)).filter(x=>String(x.individual_id)===String(workerId));
