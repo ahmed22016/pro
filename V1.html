@@ -30384,7 +30384,8 @@ async function openFrameAssignmentModalV11(mode,govId){
       p_governorate_id:govId
     });
 
-    if(!researchers?.length){
+    const other=isAdmin() && mode==='selected';   // V32: admin may pick a researcher from another governorate
+    if(!researchers?.length && !other){
       return showToast('لا يوجد باحثون مسكنون ونشطون في هيكل هذه المحافظة','danger');
     }
 
@@ -30416,18 +30417,25 @@ async function openFrameAssignmentModalV11(mode,govId){
                 ${esc(r.full_name)} — ${esc(r.slot_code||'')} ${r.national_id?`— ${esc(r.national_id)}`:''}
               </option>`).join('')}
           </select>
+          ${other?`
+            ${researchers?.length?'':'<p class="sub">لا يوجد باحث متسكن في هذه المحافظة.</p>'}
+            <label style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+              <input type="checkbox" id="fr_other_gov" style="width:18px;height:18px;flex:none;" onchange="frameOtherGovV32(this.checked,${Number(govId)})">
+              باحث من محافظة أخرى (استثناء للمشرف العام)
+            </label>
+            <p class="sub" id="fr_other_gov_note" hidden>السجلات تفضل تبع محافظتها في الإطار والتقارير، والسبب مطلوب (10 أحرف على الأقل) ويُحفظ في سجل الإسناد.</p>`:''}
         </div>
 
         ${mode==='selected'?`
           <div class="field">
             <label style="display:flex;gap:8px;align-items:center;">
-              <input type="checkbox" id="fr_allow_reassign">
+              <input type="checkbox" id="fr_allow_reassign" style="width:18px;height:18px;flex:none;">
               السماح بإعادة إسناد السجلات المسندة بالفعل
             </label>
             ${['region','office'].includes(profile.role)?'<p class="sub">إذا كانت الاستمارات مسندة بالفعل، يُرسل الطلب إلى مدير المشروع أو المشرف العام للاعتماد، ولا يُنفذ النقل مباشرة.</p>':''}
           </div>
           <div class="field">
-            <label>سبب إعادة الإسناد عند الحاجة</label>
+            <label id="fr_reason_label">سبب إعادة الإسناد عند الحاجة</label>
             <textarea id="fr_assign_reason" class="input" rows="2"
                       placeholder="مطلوب فقط عند نقل حالات من باحث إلى آخر"></textarea>
           </div>`:''}
@@ -30443,6 +30451,29 @@ async function openFrameAssignmentModalV11(mode,govId){
   }catch(err){
     showToast(err.message,'danger');
   }
+}
+
+/* V32: swap the researcher list between this governorate and all the others. */
+async function frameOtherGovV32(on,govId){
+  const box=document.getElementById('fr_other_gov'),sel=document.getElementById('fr_assignment_id');
+  if(!box||!sel) return;
+  sel.dataset.own??=sel.innerHTML;
+  document.getElementById('fr_other_gov_note').hidden=!on;
+  document.getElementById('fr_reason_label').textContent=on?'سبب الإسناد لباحث من محافظة أخرى *':'سبب إعادة الإسناد عند الحاجة';
+  if(!on){ sel.innerHTML=sel.dataset.own; return; }
+  sel.innerHTML='<option value="">جارِ التحميل...</option>'; box.disabled=true;
+  try{
+    const own=govName(govId);
+    const rows=(await v11GetActiveAssignments(state.activeProjectCache.id))
+      .filter(a=>a.role==='researcher' && a.governorate_name!==own)
+      .sort((a,b)=>String(a.slot_code||'').localeCompare(String(b.slot_code||''),'en',{numeric:true}));
+    sel.innerHTML='<option value="">— اختر الباحث من المحافظات الأخرى —</option>'+rows.map(a=>
+      `<option value="${esc(a.assignment_id)}">${esc(a.slot_code||'')} — ${esc(a.individual_name||a.full_name||'')} — ${esc(a.governorate_name||'')}</option>`).join('');
+  }catch(err){
+    box.checked=false; sel.innerHTML=sel.dataset.own; document.getElementById('fr_other_gov_note').hidden=true;
+    document.getElementById('fr_reason_label').textContent='سبب إعادة الإسناد عند الحاجة';
+    showToast(err.message,'danger');
+  }finally{ box.disabled=false; }
 }
 
 async function submitFrameAssignmentV11(mode,govId){
@@ -30478,7 +30509,10 @@ async function submitFrameAssignmentV11(mode,govId){
         return;
       }
 
-      n=await callRPC('bulk_assign_frame_units_v11',{
+      const otherGov=!!document.getElementById('fr_other_gov')?.checked;
+      if(otherGov && (reason||'').length<10) return showToast('اكتب سبب الإسناد لباحث من محافظة أخرى (10 أحرف على الأقل)','danger');
+      if(otherGov && !confirm(`إسناد ${frameV11.selected.size} سجل من ${govName(govId)} لباحث من محافظة أخرى:\n${document.getElementById('fr_assignment_id').selectedOptions[0]?.textContent.trim()||''}\n\nتأكيد؟`)) return;
+      n=await callRPC(otherGov?'assign_frame_units_other_gov_v32':'bulk_assign_frame_units_v11',{
         p_project_id:state.activeProjectCache.id,
         p_cycle_id:frameCycleIdV11(state.activeProjectCache),
         p_work_unit_ids:[...frameV11.selected],
