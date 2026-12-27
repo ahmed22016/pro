@@ -4081,6 +4081,7 @@ function exportToExcel__impl(sheets, filename){
   sheets.forEach(sheet => {
     const ws = XLSX.utils.json_to_sheet(sheet.rows);
     if(sheet.columnWidths) ws['!cols']=sheet.columnWidths;
+    if(sheet.rtl){ wb.Workbook={Views:[{RTL:true}]}; if(ws['!ref']) ws['!autofilter']={ref:ws['!ref']}; }
     XLSX.utils.book_append_sheet(wb, ws, sheet.name.substring(0, 31));
   });
   XLSX.writeFile(wb, filename);
@@ -4481,6 +4482,94 @@ async function doLogin(){
   await loadProfile();
 }
 
+/* V39: كلمة المرور الأولى لازم تتغير، وأي مستخدم يقدر يغيّر كلمته. المنع الفعلي من القاعدة. */
+function passwordProblemV39(a,b){
+  if(a!==b) return 'الكلمتين مش زي بعض';
+  if(a.length<8 || !/[A-Za-z\u0600-\u06FF]/.test(a) || !/[0-9]/.test(a)) return 'لازم 8 حروف على الأقل، وفيها حروف وأرقام';
+  return '';
+}
+async function savePasswordV39(password){
+  const {error}=await sb.auth.updateUser({password});
+  if(error){
+    if(error.code==='same_password' || /different from the old/i.test(error.message||'')) throw new Error('اختار كلمة مختلفة عن الكلمة الحالية');
+    if(error.code==='weak_password') throw new Error('الكلمة سهلة التخمين. اختار كلمة أقوى');
+    throw new Error('تعذر حفظ كلمة المرور. حاول تاني أو سجّل الدخول من جديد');
+  }
+  const r=await sb.rpc('my_password_changed_v39');
+  if(r.error) throw new Error(r.error.message);
+  if(r.data!==true) throw new Error('الكلمة دي هي كلمة المرور الأولى. اختار كلمة خاصة بيك');
+}
+function passwordFieldsV39(withCurrent){
+  const f=(id,label,ac)=>`<div class="login-field"><label for="${id}">${label}</label>
+    <input id="${id}" type="password" autocomplete="${ac}" dir="ltr" required></div>`;
+  return (withCurrent?f('pw39_cur','كلمة المرور الحالية','current-password'):'')+
+    f('pw39_a','كلمة المرور الجديدة','new-password')+f('pw39_b','اكتبها مرة تانية','new-password')+
+    `<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin:2px 0 10px;">
+      <input type="checkbox" style="width:16px;height:16px;flex:none;" onchange="document.querySelectorAll('#pw39_cur,#pw39_a,#pw39_b').forEach(i=>i.type=this.checked?'text':'password')"> إظهار الكلمات</label>
+    <p class="auth-sub" style="font-size:12.5px;">8 حروف على الأقل، فيها حروف وأرقام.</p>
+    <p id="pw39_msg" role="alert" style="color:#A3352B;font-weight:700;min-height:20px;margin:0 0 8px;"></p>`;
+}
+function renderFirstPasswordV39(){
+  document.getElementById('app').innerHTML=`
+    <main class="auth">
+      <section class="auth-brand" aria-hidden="true">
+        <div class="auth-mark">م</div><h1>منصة العمل الموحد</h1>
+        <p>من الإطار إلى التصفية: كل مشروع ميداني في مسار واحد.</p>
+      </section>
+      <section class="auth-form">
+        <form class="auth-card" onsubmit="event.preventDefault();submitFirstPasswordV39();">
+          <h2>غيّر كلمة المرور</h2>
+          <p class="auth-sub">دخلت بكلمة المرور الأولى. اختار كلمة خاصة بيك عشان تفتح المنصة.</p>
+          ${passwordFieldsV39(false)}
+          <button class="login-btn" id="pw39_btn" type="submit">حفظ ودخول المنصة</button>
+          <button class="btn btn-outline" type="button" style="width:100%;margin-top:10px;justify-content:center;" onclick="doLogout()">خروج</button>
+        </form>
+      </section>
+    </main>`;
+  document.getElementById('pw39_a').focus();
+}
+async function submitFirstPasswordV39(){
+  const v=id=>document.getElementById(id).value, msg=document.getElementById('pw39_msg'), btn=document.getElementById('pw39_btn');
+  const bad=passwordProblemV39(v('pw39_a'),v('pw39_b'));
+  if(bad){ msg.textContent=bad; return; }
+  btn.disabled=true; msg.textContent='';
+  try{ await savePasswordV39(v('pw39_a')); showToast('✅ تم حفظ كلمة المرور','success'); await loadProfile(); }
+  catch(e){ msg.textContent=e.message; btn.disabled=false; }
+}
+function openMyPasswordV39(){
+  showModal('myPasswordV39',`<form class="modal-box" onsubmit="event.preventDefault();submitMyPasswordV39();">
+    <h3>🔑 تغيير كلمة المرور</h3><p class="sub">${esc(profile?.full_name||'')}</p>
+    ${passwordFieldsV39(true)}
+    <div class="flex-end"><button class="btn btn-outline" type="button" onclick="closeModal('myPasswordV39')">إلغاء</button>
+    <button class="btn btn-primary" type="submit" id="pw39_btn">حفظ</button></div></form>`);
+  document.getElementById('pw39_cur').focus();
+}
+async function submitMyPasswordV39(){
+  const v=id=>document.getElementById(id).value, msg=document.getElementById('pw39_msg'), btn=document.getElementById('pw39_btn');
+  const cur=v('pw39_cur'), next=v('pw39_a');
+  const bad=passwordProblemV39(next,v('pw39_b')) || (cur===next?'اختار كلمة مختلفة عن الكلمة الحالية':'');
+  if(bad){ msg.textContent=bad; return; }
+  btn.disabled=true; msg.textContent='';
+  let verifier, ok=false;
+  try{
+    const {data,error}=await sb.auth.getUser();
+    if(error || !data.user?.email) throw new Error('أعد تسجيل الدخول');
+    verifier=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'pw39-verify'}});
+    const r=await verifier.auth.signInWithPassword({email:data.user.email,password:cur});
+    if(r.error || r.data.user?.id!==data.user.id) throw new Error('كلمة المرور الحالية غير صحيحة');
+    ok=true;
+    await savePasswordV39(next);
+    closeModal('myPasswordV39'); showToast('✅ تم تغيير كلمة المرور','success');
+  }catch(e){ msg.textContent=e.message; btn.disabled=false; }
+  finally{ if(ok) await verifier.auth.signOut({scope:'local'}).catch(()=>{}); }
+}
+let _pwInfoV39=null;
+async function passwordInfoV39(){
+  const r=await sb.rpc('admin_password_info_v39');
+  if(!r.error) _pwInfoV39=r.data;
+  return _pwInfoV39||{first_password:'',pending:[]};
+}
+
 async function doLogout(){
   if(!confirm('تسجيل الخروج؟')) return;
   await sb.auth.signOut();
@@ -4605,6 +4694,7 @@ async function loadProfile(){
     .eq('id', session.user.id)
     .maybeSingle();
   
+  if(error?.hint==='PASSWORD_CHANGE_REQUIRED') return renderFirstPasswordV39();
   if(error || !data){
     document.getElementById('app').innerHTML = `
       <div class="center-screen">
@@ -4682,6 +4772,7 @@ function renderApp(){
             ${roleIcon(profile.role)} ${roleAr(profile.role)}
           </span>
         </div>
+        <button onclick="openMyPasswordV39()" style="margin-bottom:6px;">🔑 تغيير كلمة المرور</button>
         <button onclick="doLogout()">🚪 تسجيل الخروج</button>
       </div>
     </div>
@@ -6106,6 +6197,7 @@ async function renderAdminUsers(){
     if(error) throw error;
     
     const rows = profiles || [];
+    const pwPending = new Set((await passwordInfoV39()).pending || []);
     const stats = {
       total: rows.length,
       active: rows.filter(p => p.is_active !== false).length,
@@ -6123,7 +6215,7 @@ async function renderAdminUsers(){
         <div>
           <h2 style="margin:0;font-size:20px;">👤 المستخدمون</h2>
           <div class="subtle" style="margin-top:4px;">
-            ${rows.length} مستخدم · ${stats.active} نشط · ${stats.inactive} معطَّل
+            ${rows.length} مستخدم · ${stats.active} نشط · ${stats.inactive} معطَّل${pwPending.size?` · ${pwPending.size} لسه بكلمة المرور الأولى`:''}
           </div>
         </div>
         <button class="btn btn-amber" onclick="openCreateUserModal()">
@@ -6197,6 +6289,7 @@ async function renderAdminUsers(){
                     <td>${isActive 
                       ? '<span class="badge badge-success">نشط</span>' 
                       : '<span class="badge badge-muted">معطَّل</span>'}
+                      ${pwPending.has(p.id)?'<div style="margin-top:4px;"><span class="badge badge-amber">لم يغيّر كلمته الأولى</span></div>':''}
                     </td>
                     <td class="subtle">${p.last_login_at ? timeAgo(p.last_login_at) : '—'}</td>
                     <td>
@@ -6324,9 +6417,9 @@ async function openUserFormModal(userId){
           </div>
           <div class="field" style="grid-column:1/-1;">
             <label>كلمة المرور * (6 أحرف على الأقل)</label>
-            <input id="uf_password" type="text" value="${generatePassword()}">
+            <input id="uf_password" type="text" value="${esc(_pwInfoV39?.first_password||generatePassword())}">
             <div class="subtle" style="margin-top:4px;">
-              💡 كلمة مرور مقترحة — يمكنك تغييرها
+              💡 كلمة المرور الأولى. المستخدم هيُطلب منه تغييرها أول ما يدخل.
             </div>
           </div>
         `}
@@ -6416,7 +6509,7 @@ function toggleUserGovs(){
   govWrap.style.display = 'block';
   if(hint){
     hint.textContent = role === 'office'
-      ? '⚠️ مسؤول المحافظة: اختر محافظة واحدة فقط'
+      ? 'مسؤول المحافظة: محافظة واحدة. المدير العام: كل المحافظات التابعة لإدارته'
       : 'اختر محافظة واحدة على الأقل';
   }
 }
@@ -6449,9 +6542,6 @@ async function submitUserForm(mode, userId){
       role === 'region' ? 'الإقليم المختار لا يحتوي محافظات' : 'اختر محافظة واحدة على الأقل',
       'danger'
     );
-  }
-  if(role === 'office' && govIds.length > 1){
-    return showToast('مسؤول المحافظة يُخصص لمحافظة واحدة فقط', 'danger');
   }
   
   const btn = document.getElementById('uf_submit');
@@ -6546,9 +6636,9 @@ function openResetPasswordModal(userId, name){
       
       <div class="field" style="margin-bottom:16px;">
         <label>كلمة المرور الجديدة * (6 أحرف على الأقل)</label>
-        <input id="rp_password" type="text" value="${generatePassword()}">
+        <input id="rp_password" type="text" value="${esc(_pwInfoV39?.first_password||generatePassword())}">
         <div class="subtle" style="margin-top:4px;">
-          💡 كلمة مرور مقترحة — يمكنك تغييرها
+          💡 كلمة المرور الأولى. المستخدم هيُطلب منه تغييرها أول ما يدخل.
         </div>
       </div>
       
@@ -6583,7 +6673,8 @@ async function submitResetPassword(userId){
     if(!result.data?.success) throw new Error(result.data?.error || 'فشل التعيين');
     
     closeModal('resetPwdModal');
-    showToast('✅ تم إعادة تعيين كلمة المرور', 'success');
+    showToast('✅ تم التعيين. هيُطلب منه تغييرها عند الدخول', 'success');
+    if(state.tab==='admin-users') route();
   } catch(err) {
     showToast(err.message, 'danger');
     btn.disabled = false;
@@ -10885,6 +10976,7 @@ function renderAuditResultsArea(){
     'update_user': 'تعديل مستخدم',
     'delete_user': 'حذف مستخدم',
     'reset_password': 'إعادة كلمة مرور',
+    'change_own_password': 'غيّر كلمة مروره',
     'deactivate_user': 'تعطيل مستخدم',
     'activate_user': 'تفعيل مستخدم',
     'create_individual': 'إضافة مشتغل',
@@ -11518,14 +11610,56 @@ function workerExcelFields(w){
   };
 }
 
+/* V39: سجل كامل: الدرجات والوظائف، كل التسكينات، وحالة الصور التلاتة */
+function workerFullExcelV39(n,w,media,seats){
+  const base=workerExcelFields(w), internal=w.contract_type==='internal', out={'م':n};
+  const has=t=>media.includes(t)?'مرفوعة':'غير مرفوعة';
+  const done=['profile_photo','national_id_front','national_id_back'].filter(t=>media.includes(t)).length;
+  for(const [k,v] of Object.entries(base)){
+    if(['اليوزر','المشروع الحالي','الكود','الدور','تاريخ التسجيل'].includes(k)) continue;
+    out[k]=v;
+    if(k==='الرقم القومي') out['انتهاء البطاقة']=w.national_id_expiry_date||'';
+    if(k==='الرقم الكودي'){
+      out['المجموعة الوظيفية']=internal?(JOB_GROUPS[w.job_group]?.t||w.job_group||'غير مسجلة'):'';
+      out['المستوى الوظيفي']=internal?(w.job_level||'غير مسجل'):'';
+      out['الوظيفة الإدارية']=!internal?'':!w.admin_position?'غير مسجلة':w.admin_position==='other'?(w.admin_position_other||'أخرى'):(JOB_POSITIONS[w.admin_position]||w.admin_position);
+      const why=jobBlockReason(w);
+      out['العمل الميداني']=!internal?'متاح':why?'غير متاح':w.field_eligible_override===true?'متاح بقرار':'متاح';
+      out['سبب المنع أو القرار']=why||(internal&&w.field_eligible_override===true?(w.field_override_reason||''):'');
+    }
+  }
+  // حساب مايشوفش تفاصيل كل المشروعات: نرجع لملخص السجل بدل ما المشتغل يبان غير متسكن
+  const all=Number(w.active_assignments_count??seats.length), full=seats.length>=all;
+  out['عدد التسكينات الحالية']=Math.max(all,seats.length);
+  out['المشروعات الحالية']=full||seats.length?seats.map(a=>a.projects?.name||'').join(' + ')+(full?'':' + مشروعات خارج صلاحيتك'):(w.current_project_name||'مشروعات خارج صلاحيتك');
+  out['أكواد التسكين']=seats.length?seats.map(a=>a.structure_slots?.code||'').join(' + '):(w.slot_code||'');
+  out['الأدوار']=seats.length?seats.map(a=>slotRoleAr(a.role)).join(' + '):(w.project_role?slotRoleAr(w.project_role):'');
+  out['الصورة الشخصية']=has('profile_photo');
+  out['البطاقة (وجه)']=has('national_id_front');
+  out['البطاقة (ظهر)']=has('national_id_back');
+  out['موقف الصور']=done===3?'مكتمل':done?'ناقص':'لم يرفع شيء';
+  out['موقوف عن المشروعات القادمة']=boolToDisplay(w.banned_from_future);
+  out['تاريخ التسجيل']=String(w.created_at||'').slice(0,10);
+  return out;
+}
+
 async function exportWorkersExcel(){
   if(!canExportWorkerRegistry()) return showToast('غير مصرح لك بتصدير بيانات المشتغلين', 'danger');
   const { data, error } = await fetchAllPagedV11((o)=>visibleWorkerQuery(sb.from('v_workers_registry').select('*',o)).order('id'));
   if(error) return showToast('تعذر: ' + error.message, 'danger');
   
-  const rows = (data || []).map(workerExcelFields);
-  
-  exportToExcel([{name: 'المشتغلون', rows}], 'المشتغلون.xlsx');
+  try{
+    showToast('جارِ تجهيز كل البيانات...','info');
+    const [jobs,media,seats]=await Promise.all([jobFetchFields(),callRPC('workers_media_flags_v39'),
+      fetchAllPagedV11(o=>sb.from('assignments').select('id,individual_id,role,projects(name),structure_slots!slot_id(code)',o).eq('status','active').order('id'))]);
+    if(seats.error) throw seats.error;
+    const seatMap=new Map();
+    for(const a of seats.data) seatMap.set(a.individual_id,[...(seatMap.get(a.individual_id)||[]),a]);
+    const rows=(data||[]).map((w,i)=>workerFullExcelV39(i+1,Object.assign({},w,jobs.get(String(w.id))||{}),(media||{})[w.id]||[],seatMap.get(w.id)||[]));
+    if(!rows.length) return showToast('لا توجد بيانات للتصدير','info');
+    const columnWidths=Object.keys(rows[0]).map(k=>({wch:Math.min(48,Math.max(k.length+3,...rows.slice(0,200).map(r=>String(r[k]??'').length+2)))}));
+    exportToExcel([{name:'المشتغلون',rows,columnWidths,rtl:true}],'المشتغلون.xlsx');
+  }catch(e){ showToast('تعذر التصدير: '+e.message,'danger'); }
 }
 
 function assignmentExportButton(projectId){
@@ -33761,14 +33895,21 @@ function evReopen(){ evReason('إعادة فتح التقييم','كل المو�
 
 /* ---------- structure and managers (admin) ---------- */
 async function evSetup(){
-  const S=await callRPC('eval_structure_v33',{}),box=document.getElementById('evBody'); if(!box) return; EV.S=S;
-  const kids=p=>S.units.filter(u=>u.parent_id===p),line=u=>`<tr><td style="padding-inline-start:${(u.level-1)*24+10}px"><strong>${esc(u.name)}</strong> <span class="subtle">${EV_LV[u.level]}</span></td><td class="nums">${u.staff?`<button class="btn btn-outline btn-sm" onclick="evPeople(${jsa(u.id)})">${u.staff}</button>`:0}</td><td>${u.manager?`${esc(u.manager)}${u.manager_active?'':' <span class="badge badge-danger">حساب معطل</span>'}${u.staff_name?`<div class="subtle">${esc(u.staff_name)}</div>`:''}`:u.staff||kids(u.id).length?'<span class="badge badge-amber">بدون مدير</span>':'<span class="subtle">لا يوجد عاملون</span>'}</td><td style="white-space:nowrap"><button class="btn btn-outline btn-sm" onclick="evManager(${jsa(u.id)})">المدير</button> ${u.level>1?`<button class="btn btn-outline btn-sm" onclick="evUnitForm(${jsa(u.id)})">تعديل</button>`:''}</td></tr>${kids(u.id).map(line).join('')}`;
+  const [S,P]=await Promise.all([callRPC('eval_structure_v33',{}),callRPC('admin_position_accounts_v40',{})]),box=document.getElementById('evBody'); if(!box) return; EV.S=S;
+  EV.P=new Map((P||[]).map(x=>[x.unit_id,x])); const todo=(P||[]).filter(x=>!x.profile_id),vac=(P||[]).filter(x=>x.profile_id&&!x.active).length;   // V40: one login per position
+  const kids=p=>S.units.filter(u=>u.parent_id===p),line=u=>`<tr><td style="padding-inline-start:${(u.level-1)*24+10}px"><strong>${esc(u.name)}</strong> <span class="subtle">${EV_LV[u.level]}</span></td><td class="nums">${u.staff?`<button class="btn btn-outline btn-sm" onclick="evPeople(${jsa(u.id)})">${u.staff}</button>`:0}</td><td>${u.manager&&!u.manager_active&&EV.P.get(u.id)?.profile_id===u.profile_id?`<span class="badge badge-amber">شاغرة</span><div class="subtle nums" dir="ltr" style="text-align:right">${esc(EV.P.get(u.id).email)}</div>`:u.manager?`${esc(u.manager)}${u.manager_active?'':' <span class="badge badge-danger">حساب معطل</span>'}${EV.P.get(u.id)?.profile_id===u.profile_id&&u.profile_id?`<div class="subtle nums" dir="ltr" style="text-align:right">${esc(EV.P.get(u.id).email)}</div>`:''}${u.staff_name&&u.staff_name!==u.manager?`<div class="subtle">${esc(u.staff_name)}</div>`:''}`:u.staff||kids(u.id).length?'<span class="badge badge-amber">بدون مدير</span>':'<span class="subtle">لا يوجد عاملون</span>'}</td><td style="white-space:nowrap"><button class="btn btn-outline btn-sm" onclick="evManager(${jsa(u.id)})">المدير</button> ${u.level>1?`<button class="btn btn-outline btn-sm" onclick="evUnitForm(${jsa(u.id)})">تعديل</button>`:''}</td></tr>${kids(u.id).map(line).join('')}`;
   const no=S.people.filter(p=>!p.unit_id);
   box.innerHTML=`<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3>الهيكل والمديرون</h3><button class="btn btn-primary btn-sm" onclick="evUnitForm(null)">+ إدارة عامة أو إدارة</button></div>
     <p class="sub">كل موظف بيتبع مكتبه من محافظته في المنصة. القاهرة والجيزة والإسكندرية فيها أكتر من مكتب، فموظفينها بيتوزعوا هنا. المكاتب تُصرف من مبلغ الأقاليم، ورئاسة القطاع والإدارات المركزية وإداراتها من مبلغ القطاع.</p>
+    ${todo.length?`<div class="notice-box" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><span><strong>${todo.length} حساب مدير جاهز للإنشاء.</strong> ${todo.filter(x=>x.ready).length} منهم اسم المدير معروف وهيشتغل على طول، و${todo.filter(x=>!x.ready).length} شاغرين هيفضلوا موقوفين لحد ما تربطهم.</span><button class="btn btn-primary btn-sm" onclick="evCreateAccounts(${todo.length})">إنشاء الحسابات</button></div>`:''}
+    ${vac?`<div class="notice-box"><strong>${vac} وظيفة شاغرة:</strong> سجّل بيانات المدير في صفحة المشتغلين كموظف داخلي نشط، وبعدها دوس «المدير» قدام وحدته واختار اسمه. الحساب بيتفعّل لوحده.</div>`:''}
     ${no.length?`<div class="notice-box warning" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><span><strong>${no.length} موظف محتاج تحديد مكتبه:</strong> ${Object.entries(no.reduce((m,p)=>(m[p.gov||'بدون محافظة']=(m[p.gov||'بدون محافظة']||0)+1,m),{})).map(([g,n])=>`${esc(g)} ${n}`).join('، ')}</span><button class="btn btn-primary btn-sm" onclick="evPeople(null)">توزيعهم</button></div>`:''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="btn btn-outline btn-sm" onclick="evDistExport()">⬇ كشف التوزيع (إكسل)</button><label class="btn btn-outline btn-sm" style="cursor:pointer">⬆ رفع الكشف بعد التوزيع<input type="file" accept=".xlsx,.xls" hidden onchange="evDistImport(this)"></label></div>
     <div class="table-wrap"><table><thead><tr><th>الوحدة</th><th>العاملون</th><th>المدير</th><th></th></tr></thead><tbody>${S.units.filter(u=>u.level===1).map(line).join('')}</tbody></table></div></div>`;
+}
+async function evCreateAccounts(n){
+  if(!confirm(`إنشاء ${n} حساب بكلمة المرور الأولى الموحدة؟\nكل مدير هيُطلب منه تغييرها أول ما يدخل.`)) return;
+  await evDo(()=>callRPC('admin_create_position_accounts_v40',{}),r=>`✅ تم إنشاء ${r.created} حساب: ${r.linked} شغالين و${r.vacant} شاغرين`);
 }
 const evUnitOpts=(f,sel)=>EV.S.units.filter(f).map(u=>`<option value="${esc(u.id)}" ${u.id===sel?'selected':''}>${EV_LV[u.level]}: ${esc(u.name)}</option>`).join('');
 function evUnitForm(id){
@@ -33817,12 +33958,22 @@ async function evDistImport(el){
 async function evMove(must){ const ids=[...document.querySelectorAll('.evMv:checked')].map(x=>x.value); if(must&&!document.getElementById('evMvTo').value) return showToast('اختر المكتب أو الإدارة','danger'); if(!ids.length) return showToast('حدد موظفًا واحدًا على الأقل','danger'); if(await evDo(()=>callRPC('eval_move_staff_v33',{p_ids:ids,p_unit:document.getElementById('evMvTo').value||null}),n=>`✅ تم نقل ${n} موظف`)) closeModal('evPplModal'); }
 function evManager(id){
   const u=EV.S.units.find(x=>x.id===id),near=EV.S.people.filter(p=>p.unit_id===id),far=EV.S.people.filter(p=>p.unit_id!==id),o=L=>L.map(p=>`<option value="${esc(p.id)}" ${p.id===u.staff_id?'selected':''}>${esc(p.name)}${p.job?' — '+esc(evJob(p.job)):''}</option>`).join('');
+  const pos=EV.P.get(id); EV.mgrUnit=id;
   showModal('evMgrModal',`<div class="modal-box"><h3>${EV_L[u.level]} — ${esc(u.name)}</h3>
-    <div class="field"><label for="evMp">الحساب اللي هيدخل بيه</label><select id="evMp" class="input"><option value="">— بدون —</option>${EV.S.profiles.map(p=>`<option value="${esc(p.id)}" ${p.id===u.profile_id?'selected':''}>${esc(p.name)} (${esc(roleAr(p.role))})</option>`).join('')}</select></div>
+    ${pos?.profile_id?`<p class="sub">حساب الوظيفة: <strong class="nums" dir="ltr">${esc(pos.email)}</strong><br>لما تختار اسم جديد، الحساب بيتنقل له بكلمة المرور الأولى، واللي قبله بيتقفل عليه.</p>`:''}
+    <div class="field"><label for="evMp">الحساب اللي هيدخل بيه</label><select id="evMp" class="input"><option value="">— بدون —</option>${pos?.profile_id&&!EV.S.profiles.some(p=>p.id===pos.profile_id)?`<option value="${esc(pos.profile_id)}" ${!u.profile_id||u.profile_id===pos.profile_id?'selected':''}>حساب الوظيفة: ${esc(pos.email)}</option>`:''}${EV.S.profiles.map(p=>`<option value="${esc(p.id)}" ${p.id===u.profile_id?'selected':''}>${esc(p.name)} (${esc(roleAr(p.role))})</option>`).join('')}</select></div>
     <div class="field"><label for="evMc">اسمه في بيانات العاملين (علشان المستوى الأعلى هو اللي يقيّمه)</label><select id="evMc" class="input"><option value="">— غير مسجل —</option><optgroup label="${esc(u.name)}">${o(near)}</optgroup><optgroup label="باقي العاملين">${o(far)}</optgroup></select></div>
     <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('evMgrModal')">إلغاء</button><button class="btn btn-primary" onclick="evSaveManager(${jsa(id)})">حفظ</button></div></div>`);
 }
-async function evSaveManager(id){ if(await evDo(()=>callRPC('eval_set_manager_v33',{p_unit:id,p_profile:document.getElementById('evMp').value||null,p_staff:document.getElementById('evMc').value||null}),'✅ تم حفظ المدير')) closeModal('evMgrModal'); }
+async function evSaveManager(id){
+  const pos=EV.P.get(id),staff=document.getElementById('evMc').value||null;
+  if(pos?.profile_id&&document.getElementById('evMp').value===pos.profile_id){
+    const u=EV.S.units.find(x=>x.id===id);
+    if(!staff&&u.staff_id&&!confirm('الوظيفة هتبقى شاغرة والحساب هيتوقف. تأكيد؟')) return;
+    if(await evDo(()=>callRPC('admin_link_position_v40',{p_unit:id,p_staff:staff}),staff?'✅ تم الربط والحساب شغال':'✅ الوظيفة شاغرة والحساب موقوف')) closeModal('evMgrModal');
+    return;
+  }
+  if(await evDo(()=>callRPC('eval_set_manager_v33',{p_unit:id,p_profile:document.getElementById('evMp').value||null,p_staff:document.getElementById('evMc').value||null}),'✅ تم حفظ المدير')) closeModal('evMgrModal'); }
 
 </script>
 </body>
