@@ -33629,10 +33629,12 @@ async function evDo(fn,msg){
 /* ---------- rating ---------- */
 const evUnit=(r,l)=>(r.path||[]).find(p=>p.level===l)?.name||'';
 const evHome=r=>(r.path||[]).at(-1);
+/* V41: the admin may correct any rating centrally while the cycle is open; the server asks for a written reason. */
+const evCan=r=>!r.self&&!!r.holder_id&&evCycle()?.status==='open'&&(r.mine||EV.home.admin);
 function evFiltered(){
   const q=EV.f.q.trim();
   return EV.rows.filter(r=>(!q||String(r.name).includes(q)||String(r.code).includes(q)) && (!EV.f.unit||r.path.some(p=>p.id===EV.f.unit))
-    && (!EV.f.st||({mine:r.mine,missing:r.mine&&!r.self&&(!r.grade||!r.work),returned:!!r.returned,none:r.work==='none',odd:!!evOdd(r)})[EV.f.st]));
+    && (!EV.f.st||({mine:r.mine,missing:evCan(r)&&(!r.grade||!r.work),returned:!!r.returned,none:r.work==='none',odd:!!evOdd(r)})[EV.f.st]));
 }
 async function evRate(){
   const c=evCycle(),box=document.getElementById('evBody');
@@ -33641,7 +33643,7 @@ async function evRate(){
   box.innerHTML='<div class="empty-rich"><span class="spinner"></span></div>';
   const data=await callRPC('eval_list_v33',{p_cycle:c.id});
   if(EV.cycleId!==c.id||!document.getElementById('evBody')) return;
-  EV.rows=data.rows; const ids=new Set(EV.rows.filter(r=>r.mine).map(r=>r.id)); EV.sel=new Set([...EV.sel].filter(x=>ids.has(x)));
+  EV.rows=data.rows; const ids=new Set(EV.rows.filter(evCan).map(r=>r.id)); EV.sel=new Set([...EV.sel].filter(x=>ids.has(x)));
   const units=new Map(); for(const r of EV.rows) for(const p of r.path) if(p.level>1) units.set(p.id,p);
   const mine=EV.rows.filter(r=>r.mine),miss=mine.filter(r=>!r.self&&(!r.grade||!r.work)).length;
   const kp=evKp;
@@ -33667,7 +33669,7 @@ function evWho(c){
 }
 function evActions(c,mine){
   const units=EV.home.units.filter(u=>mine.some(r=>r.holder_id===u.id));
-  if(!mine.length) return '<div class="notice-box" style="margin-bottom:10px">لا يوجد موظفون عندك الآن. هيظهروا لما المستوى الأقل يرفعهم.</div>';
+  if(!mine.length&&!EV.home.admin) return '<div class="notice-box" style="margin-bottom:10px">لا يوجد موظفون عندك الآن. هيظهروا لما المستوى الأقل يرفعهم.</div>';
   return `<div class="card" style="margin-bottom:10px">
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <strong>المحدد: <span id="evSelN">${EV.sel.size}</span></strong>
@@ -33675,6 +33677,7 @@ function evActions(c,mine){
       <select id="evBW" class="filter-select" aria-label="طبيعة العمل"><option value="">طبيعة العمل</option>${Object.entries(EV_W).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn btn-outline btn-sm" onclick="evBulk()">تطبيق على المحدد</button>
       ${mine.some(r=>evHome(r).id!==r.holder_id)?'<button class="btn btn-outline btn-sm" onclick="evReturn()">↩ إرجاع المحدد</button>':''}
+      ${EV.home.admin?'<span class="subtle">تعديل مركزي: تقدر تعدّل أي موظف عند أي مستوى، والسبب بيتسجل.</span>':''}
       <span style="flex:1"></span>
       ${units.map(u=>`<button class="btn btn-primary btn-sm" onclick="evSubmit(${jsa(u.id)})">${u.id===c.sector_id?'✅ اعتماد نهائي':'⬆ رفع'} — ${esc(u.name)} (${mine.filter(r=>r.holder_id===u.id).length})</button>`).join('')}
     </div></div>`;
@@ -33682,7 +33685,7 @@ function evActions(c,mine){
 function evTable(){
   const box=document.getElementById('evTable'); if(!box) return;
   const all=evFiltered(),c=evCycle(),pages=Math.max(1,Math.ceil(all.length/EV_PAGE)); EV.page=Math.min(EV.page,pages-1);
-  const list=all.slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE),can=r=>r.mine&&!r.self;
+  const list=all.slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE),can=evCan;
   const opt=(o,v)=>`<option value="">—</option>`+Object.entries(o).map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('');
   box.innerHTML=all.length?`<div class="table-wrap"><table><thead><tr>
       <th><input type="checkbox" aria-label="تحديد الصفحة" ${list.some(can)&&list.filter(can).every(r=>EV.sel.has(r.id))?'checked':''} onchange="evPickAll(this.checked)"></th>
@@ -33703,9 +33706,9 @@ function evTable(){
 }
 function evCount(){ const n=document.getElementById('evSelN'); if(n) n.textContent=EV.sel.size; }
 function evPick(id,on){ on?EV.sel.add(id):EV.sel.delete(id); evCount(); }
-function evPickAll(on){ for(const r of evFiltered().slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE)) if(r.mine&&!r.self) on?EV.sel.add(r.id):EV.sel.delete(r.id); evCount(); evTable(); }
+function evPickAll(on){ for(const r of evFiltered().slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE)) if(evCan(r)) on?EV.sel.add(r.id):EV.sel.delete(r.id); evCount(); evTable(); }
 /* A written reason is needed only when changing what a lower level sent up. */
-const evNeedsReason=(r,g,w)=>evHome(r).id!==r.holder_id && ((g&&r.grade&&g!==r.grade)||(w&&r.work&&w!==r.work));
+const evNeedsReason=(r,g,w)=>!r.mine ? ((g&&g!==r.grade)||(w&&w!==r.work)) : evHome(r).id!==r.holder_id && ((g&&r.grade&&g!==r.grade)||(w&&r.work&&w!==r.work));
 function evReason(title,sub,ok,extra=''){
   showModal('evReasonModal',`<div class="modal-box"><h3>${esc(title)}</h3><p class="sub">${esc(sub)}</p>${extra}
     <div class="field"><label for="evReasonT">السبب * (10 أحرف على الأقل)</label><textarea id="evReasonT" class="input" rows="3"></textarea></div>
@@ -33726,7 +33729,7 @@ async function evOne(id,k,el){
     try{ await evApply([r],g,w,t); if(g) r.grade=g; if(w){ r.work=w; } if(t) await evRate(); else evTable(); return true; }
     catch(e){ back(); showToast(e.message,'danger'); return false; } finally{ el.disabled=false; }
   };
-  if(evNeedsReason(r,g,w)){ back(); evReason('تعديل تقييم مرفوع من مستوى أقل',`${r.name}: ${k==='g'?EV_G[r.grade]+' ← '+EV_G[v]:EV_W[r.work]+' ← '+EV_W[v]}`,save); return; }
+  if(evNeedsReason(r,g,w)){ back(); evReason(r.mine?'تعديل تقييم مرفوع من مستوى أقل':'تعديل مركزي',`${r.name}: ${k==='g'?(EV_G[r.grade]||'—')+' ← '+EV_G[v]:(EV_W[r.work]||'—')+' ← '+EV_W[v]}`,save); return; }
   await save(null);
 }
 function evChosen(f=()=>true){ return EV.rows.filter(r=>EV.sel.has(r.id)&&f(r)); }
@@ -33735,10 +33738,10 @@ function evBulk(){
   if(!rows.length) return showToast('حدد موظفًا واحدًا على الأقل','danger'); if(!g&&!w) return showToast('اختر التقييم أو طبيعة العمل','danger');
   const run=t=>evDo(async()=>{ const n=await evApply(rows,g,w,t); EV.sel.clear(); return n; },n=>`✅ تم تعديل ${n} موظف`);
   const ch=rows.filter(r=>evNeedsReason(r,g,w)).length;
-  if(ch) evReason('تعديل تقييم مرفوع من مستوى أقل',`${ch} موظف هيتغير تقييمهم`,run); else run(null);
+  if(ch) evReason(rows.some(r=>!r.mine)?'تعديل مركزي':'تعديل تقييم مرفوع من مستوى أقل',`${ch} موظف هيتغير تقييمهم`,run); else run(null);
 }
 function evReturn(){
-  const rows=evChosen(); if(!rows.length) return showToast('حدد الموظفين المطلوب إرجاعهم','danger');
+  const rows=evChosen(r=>r.mine); if(!rows.length) return showToast('حدد الموظفين المطلوب إرجاعهم من اللي عندك','danger');
   evReason('إرجاع للمستوى الأقل',`${rows.length} موظف`,t=>evDo(()=>callRPC('eval_return_v33',{p_cycle:EV.cycleId,p_ids:rows.map(r=>r.id),p_reason:t}),n=>`✅ تم إرجاع ${n} موظف`));
 }
 function evSubmit(unit){
@@ -33897,7 +33900,7 @@ function evReopen(){ evReason('إعادة فتح التقييم','كل المو�
 async function evSetup(){
   const [S,P]=await Promise.all([callRPC('eval_structure_v33',{}),callRPC('admin_position_accounts_v40',{})]),box=document.getElementById('evBody'); if(!box) return; EV.S=S;
   EV.P=new Map((P||[]).map(x=>[x.unit_id,x])); const todo=(P||[]).filter(x=>!x.profile_id),vac=(P||[]).filter(x=>x.profile_id&&!x.active).length;   // V40: one login per position
-  const kids=p=>S.units.filter(u=>u.parent_id===p),line=u=>`<tr><td style="padding-inline-start:${(u.level-1)*24+10}px"><strong>${esc(u.name)}</strong> <span class="subtle">${EV_LV[u.level]}</span></td><td class="nums">${u.staff?`<button class="btn btn-outline btn-sm" onclick="evPeople(${jsa(u.id)})">${u.staff}</button>`:0}</td><td>${u.manager&&!u.manager_active&&EV.P.get(u.id)?.profile_id===u.profile_id?`<span class="badge badge-amber">شاغرة</span><div class="subtle nums" dir="ltr" style="text-align:right">${esc(EV.P.get(u.id).email)}</div>`:u.manager?`${esc(u.manager)}${u.manager_active?'':' <span class="badge badge-danger">حساب معطل</span>'}${EV.P.get(u.id)?.profile_id===u.profile_id&&u.profile_id?`<div class="subtle nums" dir="ltr" style="text-align:right">${esc(EV.P.get(u.id).email)}</div>`:''}${u.staff_name&&u.staff_name!==u.manager?`<div class="subtle">${esc(u.staff_name)}</div>`:''}`:u.staff||kids(u.id).length?'<span class="badge badge-amber">بدون مدير</span>':'<span class="subtle">لا يوجد عاملون</span>'}</td><td style="white-space:nowrap"><button class="btn btn-outline btn-sm" onclick="evManager(${jsa(u.id)})">المدير</button> ${u.level>1?`<button class="btn btn-outline btn-sm" onclick="evUnitForm(${jsa(u.id)})">تعديل</button>`:''}</td></tr>${kids(u.id).map(line).join('')}`;
+  const kids=p=>S.units.filter(u=>u.parent_id===p),line=u=>`<tr><td style="padding-inline-start:${(u.level-1)*24+10}px"><strong>${esc(u.name)}</strong> <span class="subtle">${EV_LV[u.level]}</span></td><td class="nums">${u.staff?`<button class="btn btn-outline btn-sm" onclick="evPeople(${jsa(u.id)})">${u.staff}</button>`:0}</td><td>${u.manager&&!u.manager_active&&EV.P.get(u.id)?.profile_id===u.profile_id?`<span class="badge badge-amber">شاغرة</span><div class="subtle nums" dir="ltr" style="text-align:right">${esc(EV.P.get(u.id).email)}</div>`:u.manager?`${esc(u.manager)}${u.manager_active?'':' <span class="badge badge-danger">حساب معطل</span>'}${EV.P.get(u.id)?.profile_id===u.profile_id&&u.profile_id?`<div class="subtle nums" dir="ltr" style="text-align:right">${esc(EV.P.get(u.id).email)}</div>`:''}${!u.staff_id&&u.manager_active&&S.units.some(x=>x.id!==u.id&&x.profile_id===u.profile_id&&x.staff_id)?' <span class="badge badge-info">قائم بالعمل</span>':''}${u.staff_name&&u.staff_name!==u.manager?`<div class="subtle">${esc(u.staff_name)}</div>`:''}`:u.staff||kids(u.id).length?'<span class="badge badge-amber">بدون مدير</span>':'<span class="subtle">لا يوجد عاملون</span>'}</td><td style="white-space:nowrap"><button class="btn btn-outline btn-sm" onclick="evManager(${jsa(u.id)})">المدير</button> ${u.level>1?`<button class="btn btn-outline btn-sm" onclick="evUnitForm(${jsa(u.id)})">تعديل</button>`:''}</td></tr>${kids(u.id).map(line).join('')}`;
   const no=S.people.filter(p=>!p.unit_id);
   box.innerHTML=`<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3>الهيكل والمديرون</h3><button class="btn btn-primary btn-sm" onclick="evUnitForm(null)">+ إدارة عامة أو إدارة</button></div>
     <p class="sub">كل موظف بيتبع مكتبه من محافظته في المنصة. القاهرة والجيزة والإسكندرية فيها أكتر من مكتب، فموظفينها بيتوزعوا هنا. المكاتب تُصرف من مبلغ الأقاليم، ورئاسة القطاع والإدارات المركزية وإداراتها من مبلغ القطاع.</p>
@@ -33957,18 +33960,24 @@ async function evDistImport(el){
 }
 async function evMove(must){ const ids=[...document.querySelectorAll('.evMv:checked')].map(x=>x.value); if(must&&!document.getElementById('evMvTo').value) return showToast('اختر المكتب أو الإدارة','danger'); if(!ids.length) return showToast('حدد موظفًا واحدًا على الأقل','danger'); if(await evDo(()=>callRPC('eval_move_staff_v33',{p_ids:ids,p_unit:document.getElementById('evMvTo').value||null}),n=>`✅ تم نقل ${n} موظف`)) closeModal('evPplModal'); }
 function evManager(id){
-  const u=EV.S.units.find(x=>x.id===id),near=EV.S.people.filter(p=>p.unit_id===id),far=EV.S.people.filter(p=>p.unit_id!==id),o=L=>L.map(p=>`<option value="${esc(p.id)}" ${p.id===u.staff_id?'selected':''}>${esc(p.name)}${p.job?' — '+esc(evJob(p.job)):''}</option>`).join('');
+  const u=EV.S.units.find(x=>x.id===id),near=EV.S.people.filter(p=>p.unit_id===id),far=EV.S.people.filter(p=>p.unit_id!==id),mgr=new Map(EV.S.units.filter(x=>x.staff_id&&x.id!==id).map(x=>[x.staff_id,x.name])),o=L=>L.map(p=>`<option value="${esc(p.id)}" ${p.id===u.staff_id?'selected':''}>${esc(p.name)}${mgr.has(p.id)?' — مدير '+esc(mgr.get(p.id)):p.job?' — '+esc(evJob(p.job)):''}</option>`).join('');
   const pos=EV.P.get(id); EV.mgrUnit=id;
   showModal('evMgrModal',`<div class="modal-box"><h3>${EV_L[u.level]} — ${esc(u.name)}</h3>
-    ${pos?.profile_id?`<p class="sub">حساب الوظيفة: <strong class="nums" dir="ltr">${esc(pos.email)}</strong><br>لما تختار اسم جديد، الحساب بيتنقل له بكلمة المرور الأولى، واللي قبله بيتقفل عليه.</p>`:''}
+    ${pos?.profile_id?`<p class="sub">حساب الوظيفة: <strong class="nums" dir="ltr">${esc(pos.email)}</strong><br>لما تختار اسم جديد، الحساب بيتنقل له بكلمة المرور الأولى، واللي قبله بيتقفل عليه.<br><strong>نيابة:</strong> اختار اسم مدير وحدة تانية، وهيقوم بالعمل بحسابه هو من غير حساب جديد.</p>`:''}
     <div class="field"><label for="evMp">الحساب اللي هيدخل بيه</label><select id="evMp" class="input"><option value="">— بدون —</option>${pos?.profile_id&&!EV.S.profiles.some(p=>p.id===pos.profile_id)?`<option value="${esc(pos.profile_id)}" ${!u.profile_id||u.profile_id===pos.profile_id?'selected':''}>حساب الوظيفة: ${esc(pos.email)}</option>`:''}${EV.S.profiles.map(p=>`<option value="${esc(p.id)}" ${p.id===u.profile_id?'selected':''}>${esc(p.name)} (${esc(roleAr(p.role))})</option>`).join('')}</select></div>
     <div class="field"><label for="evMc">اسمه في بيانات العاملين (علشان المستوى الأعلى هو اللي يقيّمه)</label><select id="evMc" class="input"><option value="">— غير مسجل —</option><optgroup label="${esc(u.name)}">${o(near)}</optgroup><optgroup label="باقي العاملين">${o(far)}</optgroup></select></div>
     <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('evMgrModal')">إلغاء</button><button class="btn btn-primary" onclick="evSaveManager(${jsa(id)})">حفظ</button></div></div>`);
 }
 async function evSaveManager(id){
   const pos=EV.P.get(id),staff=document.getElementById('evMc').value||null;
-  if(pos?.profile_id&&document.getElementById('evMp').value===pos.profile_id){
-    const u=EV.S.units.find(x=>x.id===id);
+  const u=EV.S.units.find(x=>x.id===id),acc=document.getElementById('evMp').value,by=staff&&EV.S.units.find(x=>x.id!==id&&x.staff_id===staff&&x.profile_id);
+  if(by){
+    if(!by.manager_active) return showToast('حساب '+by.name+' موقوف','danger');
+    if(!confirm(`${by.staff_name} مدير ${by.name}.\nيبقى قائم بعمل ${u.name} نيابةً، ويدخل بنفس حسابه الحالي؟`)) return;
+    if(await evDo(async()=>{ if(pos?.active) await callRPC('admin_link_position_v40',{p_unit:id,p_staff:null}); await callRPC('eval_set_manager_v33',{p_unit:id,p_profile:by.profile_id,p_staff:null}); },'✅ تم تسجيل القائم بالعمل')) closeModal('evMgrModal');
+    return;
+  }
+  if(pos?.profile_id&&(acc===pos.profile_id||(staff&&acc===u.profile_id&&!u.staff_id))){
     if(!staff&&u.staff_id&&!confirm('الوظيفة هتبقى شاغرة والحساب هيتوقف. تأكيد؟')) return;
     if(await evDo(()=>callRPC('admin_link_position_v40',{p_unit:id,p_staff:staff}),staff?'✅ تم الربط والحساب شغال':'✅ الوظيفة شاغرة والحساب موقوف')) closeModal('evMgrModal');
     return;
