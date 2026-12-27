@@ -5810,7 +5810,7 @@ async function renderWorkerDetail(){
               🔗 تسكين
             </button>
           ` : ''}
-          ${['admin','region'].includes(profile.role) && w.current_project_id ? `
+          ${['admin','region','project_manager'].includes(profile.role) && w.current_project_id ? `
             <button class="btn btn-outline btn-sm" onclick="openDisciplineModal(${jsa(w.id)},${jsq(w.full_name)},${jsa(w.current_project_id)},${jsq(w.current_project_name||'')})">
               ⚖️ إجراء تأديبي
             </button>
@@ -7264,7 +7264,7 @@ async function refreshMainAssignmentCandidates(){
   }
 
   const includeIneligible=
-    isAdmin() && document.getElementById('assignShowIneligible')?.checked===true;
+    isCentral() && document.getElementById('assignShowIneligible')?.checked===true;
 
   workerSelect.disabled=true;
   workerSelect.innerHTML='<option value="">جارِ فحص الإتاحة والاشتراطات...</option>';
@@ -7319,7 +7319,7 @@ async function refreshSlotAssignmentCandidates(slotId){
   if(!workerSelect||!start||!slotId) return;
 
   const includeIneligible=
-    isAdmin() && document.getElementById('asgnShowIneligible')?.checked===true;
+    isCentral() && document.getElementById('asgnShowIneligible')?.checked===true;
 
   workerSelect.disabled=true;
   workerSelect.innerHTML='<option value="">جارِ فحص الإتاحة والاشتراطات...</option>';
@@ -7437,7 +7437,7 @@ async function openCreateAssignmentModal(){
         </div>
       </div>
 
-      ${isAdmin()?`
+      ${isCentral()?`
         <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
           <input type="checkbox" id="assignShowIneligible"
                  onchange="refreshMainAssignmentCandidates()">
@@ -7457,7 +7457,7 @@ async function openCreateAssignmentModal(){
         </div>
       </div>
 
-      ${isAdmin()?`
+      ${isCentral()?`
         <div id="assignWorkforceOverrideWrap" class="field"
              style="display:none;margin-bottom:14px;">
           <label>سبب الاستثناء من اشتراطات القوى البشرية *</label>
@@ -7529,7 +7529,7 @@ async function submitCreateAssignment(){
   const workforceReason=
     document.getElementById('assignWorkforceOverrideReason')?.value.trim()||null;
 
-  if(workforceOverride && (!isAdmin() || !workforceReason || workforceReason.length<10)){
+  if(workforceOverride && (!isCentral() || !workforceReason || workforceReason.length<10)){
     return showToast('سبب الاستثناء مطلوب (10 أحرف على الأقل)','danger');
   }
 
@@ -10071,7 +10071,7 @@ async function renderProjectStructureTab(proj, govIds){
     });
 
     const canEdit = isCentral();
-    const canAssign = ['admin','region','office'].includes(profile?.role);
+    const canAssign = ['admin','region','office','project_manager'].includes(profile?.role);
     const blockedRowsV19 = await blockedPromiseV19;
     
     body.innerHTML = `
@@ -10432,7 +10432,7 @@ async function openAssignToSlotModal(slotId){
         </div>
       </div>
 
-      ${isAdmin()?`
+      ${isCentral()?`
         <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
           <input type="checkbox" id="asgnShowIneligible"
                  onchange="refreshSlotAssignmentCandidates(${jsa(slotId)})">
@@ -10452,7 +10452,7 @@ async function openAssignToSlotModal(slotId){
         </div>
       </div>
 
-      ${isAdmin()?`
+      ${isCentral()?`
         <div id="asgnWorkforceOverrideWrap" class="field"
              style="display:none;margin-bottom:14px;">
           <label>سبب الاستثناء من اشتراطات القوى البشرية *</label>
@@ -10501,7 +10501,7 @@ async function submitAssignToSlot(slotId){
   const workforceReason=
     document.getElementById('asgnWorkforceOverrideReason')?.value.trim()||null;
 
-  if(workforceOverride && (!isAdmin() || !workforceReason || workforceReason.length<10)){
+  if(workforceOverride && (!isCentral() || !workforceReason || workforceReason.length<10)){
     return showToast('سبب الاستثناء مطلوب (10 أحرف على الأقل)','danger');
   }
 
@@ -11754,7 +11754,7 @@ function openProjectEditModal(){
         <div class="field">
           <label>الحالة</label>
           <select id="ep_status">
-            <option value="draft" ${proj.status === 'draft' ? 'selected' : ''}>مسودة</option>
+            ${isAdmin()?`<option value="draft" ${proj.status === 'draft' ? 'selected' : ''}>مسودة</option>`:''}
             <option value="active" ${proj.status === 'active' ? 'selected' : ''}>نشط</option>
             <option value="finished" ${proj.status === 'finished' ? 'selected' : ''}>منتهي</option>
             ${!['draft','active','finished'].includes(proj.status) ? `<option value="" selected disabled>حالة غير متوافقة: ${esc(proj.status)}</option>` : ''}
@@ -12060,7 +12060,7 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
         <input id="dp_amount" type="number" step="0.01" placeholder="0.00">
       </div>
 
-      <div class="field" id="dp_suspend_wrap" style="margin-bottom:14px;display:none;">
+      <div class="field" id="dp_suspend_wrap" style="margin-bottom:14px;display:none;" ${isAdmin()?'':'data-admin-only="1"'}>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="dp_suspend" style="width:auto;">
           إيقاف نهائي من العمل بأي مشروعات مستقبلية
@@ -12095,7 +12095,7 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
 function onDisciplineTypeChange(){
   const type = document.getElementById('dp_type').value;
   document.getElementById('dp_amount_wrap').style.display = (type==='penalty'||type==='reward') ? '' : 'none';
-  document.getElementById('dp_suspend_wrap').style.display = (type==='dismissal') ? '' : 'none';
+  document.getElementById('dp_suspend_wrap').style.display = (type==='dismissal' && isAdmin()) ? '' : 'none';
   document.getElementById('dp_replacement_wrap').style.display = (type==='replacement') ? '' : 'none';
 }
 
@@ -14148,7 +14148,7 @@ async function deactivateWorkforceRuleRC1F(planId){
 }
 
 function toggleAssignmentWorkforceOverrideRC1F(prefix){
-  if(!isAdmin()) return;
+  if(!isCentral()) return;
 
   const select=document.getElementById(
     prefix==='assign'?'assignIndividual':'asgn_individual'
@@ -14635,7 +14635,7 @@ async function renderProjectSetupV11(proj){
     body.innerHTML=`
       <div class="grid cols-2">
         <div class="card">
-          <div class="v11-section-title"><h3>⚙️ البيانات الأساسية</h3>${isAdmin()?`<button class="btn btn-outline btn-sm" onclick="openProjectEditModal()">✏️ تعديل</button>`:''}</div>
+          <div class="v11-section-title"><h3>⚙️ البيانات الأساسية</h3>${isAdmin()||state.currentProjectCanManage===true?`<button class="btn btn-outline btn-sm" onclick="openProjectEditModal()">✏️ تعديل</button>`:''}</div>
           <table style="font-size:13px;">
             <tr><td class="subtle">الكود</td><td class="nums">${esc(proj.code)}</td></tr>
             <tr><td class="subtle">الاسم</td><td><strong>${esc(proj.name)}</strong></td></tr>
@@ -22007,8 +22007,9 @@ async function submitFinanceRate(projectId,role){
   }
 }
 
+/* V38: مسؤول المشروع ينفّذ كل عمليات مشروعه؛ القاعدة تمنع أي مشروع آخر */
 function financeQ2GIsAdmin(){
-  return profile?.role==='admin';
+  return profile?.role==='admin' || (profile?.role==='project_manager' && v11CanManageFinance());
 }
 
 async function financeQ2GLog(batch,action,oldStatus,newStatus,reason,details={}){
@@ -22043,12 +22044,12 @@ function openBatchLifecycleQ2G(batchId,action){
   const hasPayment=!!b.has_actual_payment;
 
   if(action==='reopen_review' && !financeQ2GIsAdmin()){
-    return showToast('فتح الدفعة للمراجعة متاح للأدمن فقط','danger');
+    return showToast('فتح الدفعة للمراجعة متاح للأدمن ومسؤول المشروع فقط','danger');
   }
 
   if(hasPayment && ['archive','cancel','delete','reopen_review'].includes(action)){
     return showToast(
-      'هذه الدفعة بها صرف فعلي. الإجراء متاح قبل الدفع فقط؛ بعد الدفع استخدم إعادة الحالة بواسطة الأدمن.',
+      'هذه الدفعة بها صرف فعلي. الإجراء متاح قبل الدفع فقط؛ بعد الدفع استخدم «إعادة الحالة بعد الصرف».',
       'danger'
     );
   }
@@ -22080,7 +22081,7 @@ function openBatchLifecycleQ2G(batchId,action){
       button:'إعادة فتح'
     },
     reopen_review:{
-      title:'↩ فتح الدفعة للمراجعة (أدمن)',
+      title:'↩ فتح الدفعة للمراجعة',
       text:'ستُعتبر الكشوف الحالية إصدارات سابقة، وتُلغى قيود الدفعة في السجل المالي مؤقتًا، وتعود الدفعة مسودة قابلة للتعديل حتى إعادة المراجعة والإصدار. متاح فقط قبل أي صرف فعلي.',
       button:'فتح للمراجعة'
     }
@@ -22280,14 +22281,14 @@ async function executeBatchLifecycleQ2G(batchId,action){
 
     if((ctx.payments||[]).length || (ctx.advances||[]).length){
       throw new Error(
-        'لا يمكن تنفيذ الأرشفة/الإلغاء/الحذف بعد وجود صرف فعلي. يلزم الأدمن لإعادة الحالة أولًا.'
+        'لا يمكن تنفيذ الأرشفة/الإلغاء/الحذف بعد وجود صرف فعلي. أعد الحالة بعد الصرف أولًا.'
       );
     }
 
     const oldStatus=b.status;
 
     if(action==='reopen_review'){
-      if(!financeQ2GIsAdmin()) throw new Error('فتح الدفعة للمراجعة متاح للأدمن فقط');
+      if(!financeQ2GIsAdmin()) throw new Error('فتح الدفعة للمراجعة متاح للأدمن ومسؤول المشروع فقط');
       if(reason.length<10) throw new Error('اكتب سبب فتح المراجعة بوضوح (10 أحرف على الأقل)');
       if(!['calculated','reviewed','approved','issued'].includes(oldStatus)){
         throw new Error('فتح المراجعة متاح للدفعات المحسوبة أو المعتمدة أو المصدرة قبل الصرف فقط');
@@ -22584,7 +22585,7 @@ async function executeBatchLifecycleQ2G(batchId,action){
 async function openAdminRollbackBatchQ2G(batchId){
   if(!financeQ2GIsAdmin()){
     return showToast(
-      'إعادة حالة دفعة بعد الصرف متاحة للأدمن فقط',
+      'إعادة حالة دفعة بعد الصرف متاحة للأدمن ومسؤول المشروع فقط',
       'danger'
     );
   }
@@ -22609,7 +22610,7 @@ async function openAdminRollbackBatchQ2G(batchId){
 
     showModal('adminRollbackBatchQ2GModal',`
       <div class="modal-box modal-xl">
-        <h3>🛡️ إدارة الدفعة بعد الصرف — Admin فقط</h3>
+        <h3>🛡️ إدارة الدفعة بعد الصرف</h3>
 
         <div class="notice-box" style="border-color:#b42318;">
           تغيير حالة دفعة تم صرفها قد يعكس سجلات دفع فعلية.
@@ -22713,7 +22714,7 @@ function financeQ2GAdminTargetChanged(){
 
 async function executeAdminRollbackBatchQ2G(batchId){
   if(!financeQ2GIsAdmin()){
-    return showToast('هذا الإجراء للأدمن فقط','danger');
+    return showToast('هذا الإجراء للأدمن ومسؤول المشروع فقط','danger');
   }
 
   const b=(financeQ1.batches||[])
@@ -22913,7 +22914,7 @@ async function executeAdminRollbackBatchQ2G(batchId){
           approved_by:null,
           approved_at:null,
           notes:
-            `تم عكس صرف التسوية بواسطة الأدمن: ${reason}`
+            `تم عكس صرف التسوية: ${reason}`
         })
         .eq('project_id',b.project_id)
         .in('individual_id',reverseIndividuals);
@@ -22992,9 +22993,9 @@ function financeQ2HActionAr(v){
     restore_archive:'استعادة الدفعة من الأرشيف',
     cancel:'إلغاء الدفعة',
     reopen_cancelled:'إعادة فتح الدفعة الملغاة',
-    reopen_review:'فتح للمراجعة (أدمن)',
+    reopen_review:'فتح للمراجعة',
     delete:'حذف الدفعة',
-    admin_rollback_after_payment:'إعادة الحالة بعد الصرف بواسطة الأدمن'
+    admin_rollback_after_payment:'إعادة الحالة بعد الصرف'
   }[v]||v||'—';
 }
 
@@ -23574,7 +23575,7 @@ function financeQ2GBatchActionsHtml(b){
 
   const reviewButton=financeQ2GIsAdmin() && ['calculated','reviewed','approved','issued'].includes(b.status)
     ?`<button class="btn btn-outline btn-sm" style="color:#7c2d12;"
-              title="متاح للأدمن فقط — قبل أي صرف"
+              title="قبل أي صرف"
               onclick="openBatchLifecycleQ2G(${jsa(b.id)},'reopen_review')">
         ↩ فتح للمراجعة
       </button>`:'';
@@ -23624,7 +23625,7 @@ function renderFinanceQ1Batches(proj,batches){
         <div class="subtle">
           إدارة دورة حياة الدفعة:
           إنشاء، أرشفة، إلغاء، حذف قبل الدفع،
-          وإعادة الحالة بعد الصرف للأدمن فقط.
+          وإعادة الحالة بعد الصرف للأدمن ومسؤول المشروع.
         </div>
       </div>
 
@@ -30400,7 +30401,7 @@ async function openFrameAssignmentModalV11(mode,govId){
       p_governorate_id:govId
     });
 
-    const other=isAdmin() && mode==='selected';   // V32: admin may pick a researcher from another governorate
+    const other=isCentral() && mode==='selected';   // V32: admin may pick a researcher from another governorate
     if(!researchers?.length && !other){
       return showToast('لا يوجد باحثون مسكنون ونشطون في هيكل هذه المحافظة','danger');
     }
