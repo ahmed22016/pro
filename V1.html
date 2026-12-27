@@ -33702,6 +33702,7 @@ function evActions(c,mine){
       ${EV.home.admin?'<span class="subtle">تعديل مركزي: تقدر تعدّل أي موظف عند أي مستوى، والسبب بيتسجل.</span>':''}
       <span style="flex:1"></span>
       ${units.map(u=>`<button class="btn btn-primary btn-sm" onclick="evSubmit(${jsa(u.id)})">${u.id===c.sector_id?'✅ اعتماد نهائي':'🔒 حفظ وقفل التقييم'} — ${esc(u.name)}${u.vacant?' «شاغرة»':''} (${EV.rows.filter(r=>r.holder_id===u.id).length})</button>`).join('')}
+      ${EV.home.admin&&EV.rows.some(r=>r.holder_id!==c.sector_id)?'<button class="btn btn-amber btn-sm" onclick="evDirect()">⏩ اعتماد نهائي مباشر</button>':''}
     </div></div>`;
 }
 /* ---- answers chosen from lists inside the table. EV.d holds answers that are not saved yet; a complete answer is saved at once. ---- */
@@ -33794,6 +33795,16 @@ function evReturn(){
   const rows=evChosen(r=>r.mine); if(!rows.length) return showToast('حدد الموظفين المطلوب إرجاعهم من اللي عندك','danger');
   evReason('إرجاع للمستوى الأقل',`${rows.length} موظف`,t=>evDo(()=>callRPC('eval_return_v33',{p_cycle:EV.cycleId,p_ids:rows.map(r=>r.id),p_reason:t}),n=>`✅ تم إرجاع ${n} موظف`));
 }
+/* V44: the admin may finish the whole cycle at once, skipping every level, with a written reason */
+function evDirect(){
+  if(EV.sv?.size) return showToast('استنى لحد ما الحفظ يخلص','danger');
+  const R=EV.rows,un=R.filter(r=>EV.d[r.id]),miss=R.filter(r=>!r.grade); EV.f.q='';EV.f.unit='';
+  if(un.length||miss.length){ EV.f.st=un.length?'part':'missing'; EV.page=0; evTable(); return showToast(`لسه ${new Set([...un,...miss]).size} موظف إجاباتهم ناقصة`,'danger'); }
+  const n=k=>R.filter(r=>r.grade===k).length,h=new Map(); for(const r of R) if(r.holder) h.set(r.holder,(h.get(r.holder)||0)+1);
+  evReason('اعتماد نهائي مباشر للدورة كلها',`${R.length} موظف: أ ${n('A')} · ب ${n('B')} · ج ${n('C')} · د مستبعد ${n('D')} · ليس على رأس العمل ${n('X')}`,
+    t=>evDo(()=>callRPC('eval_finalize_v44',{p_cycle:EV.cycleId,p_reason:t}),k=>`✅ تم الاعتماد النهائي لـ${k} موظف`),
+    `<div class="notice-box" style="margin-bottom:12px"><strong>هيتم تخطي ${h.size} وحدة لسه ما قفلتش:</strong> ${[...h].slice(0,12).map(([k,v])=>`${esc(k)} (${v})`).join('، ')}${h.size>12?' …':''}<br>بعد الاعتماد التقييم بيتقفل على الكل، وإعادة فتحه من رئيس القطاع أو نائبه.</div>`);
+}
 function evSubmit(unit){
   const c=evCycle(),rows=EV.rows.filter(r=>r.holder_id===unit),u=EV.home.units.find(x=>x.id===unit)||{name:rows[0]?.holder||''},fin=unit===c.sector_id;
   const n=k=>rows.filter(r=>r.grade===k).length,av=k=>rows.filter(r=>r.grade==='X'&&r.ans?.a===k).length;
@@ -33804,7 +33815,7 @@ function evSubmit(unit){
 }
 async function evLog(id,name){
   try{
-    const L=await callRPC('eval_row_log_v33',{p_row:id}),A={set:'تقييم',change:'تعديل',submit:'رفع',return:'إرجاع',final:'اعتماد نهائي',adjust:'تعديل مكافأة'};
+    const L=await callRPC('eval_row_log_v33',{p_row:id}),A={set:'تقييم',change:'تعديل',submit:'رفع',return:'إرجاع',final:'اعتماد نهائي',direct:'اعتماد نهائي مباشر',adjust:'تعديل مكافأة'};
     const d=x=>!x?'':'e' in x?[x.k==='amount'?`مبلغ ${fmtNum(x.v)}`:x.k==='coef'?`معامل ${x.v}`:'حسب الجدول',Number(x.e)?`إضافي ${fmtNum(x.e)}`:''].filter(Boolean).join(' + '):evAnsTxt(x.g,x.w,x);
     showModal('evLogModal',`<div class="modal-box modal-xl"><h3>سجل تقييم — ${esc(name)}</h3>${L.length?`<div class="table-wrap"><table><thead><tr><th>الوقت</th><th>الإجراء</th><th>بواسطة</th><th>من</th><th>إلى</th><th>السبب</th></tr></thead><tbody>
       ${L.map(x=>`<tr><td class="nums">${esc(new Date(x.at).toLocaleString('ar-EG'))}</td><td>${A[x.action]||esc(x.action)}</td><td>${esc(x.by||'—')}<div class="subtle">${esc(x.unit||'')}</div></td><td>${esc(d(x.old))}</td><td>${esc(d(x.new))}</td><td>${esc(x.reason||'')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="sub">لا توجد حركات بعد.</p>'}
