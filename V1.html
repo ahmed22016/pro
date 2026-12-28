@@ -33651,22 +33651,27 @@ const EV_F={mine:['عندي الآن',r=>r.mine],missing:['لم يُقيَّم',
 const evRp=(r,l)=>(r.hpath||[]).find(p=>p.level===l)||null, evRc=r=>evRp(r,2)||(r.hpath||[])[0]||null;
 const evInF=()=>EV.rows.filter(r=>(!EV.f.c||evRc(r)?.id===EV.f.c)&&(!EV.f.g||evRp(r,3)?.id===EV.f.g)&&(!EV.f.o||r.home_id===EV.f.o));
 function evFiltered(){
-  const q=EV.f.q.trim(); return evInF().filter(r=>(!q||String(r.name).includes(q)||String(r.code).includes(q))&&(!EV.f.st||EV_F[EV.f.st][1](r)));
+  const q=evNm(EV.f.q); return evInF().filter(r=>(!q||evNm(r.name).includes(q)||String(r.code).includes(q)||evNm(r.home).includes(q)||(r.hpath||[]).some(p=>evNm(p.name).includes(q)))&&(!EV.f.st||EV_F[EV.f.st][1](r)));
 }
 /* rows I can pass up now: mine, or a vacant unit's when I am the admin; the sector's own rows wait for the one final approval */
 const evHeld=r=>evCycle()?.status==='open'&&!!r.holder_id&&r.holder_id!==evCycle().sector_id&&(r.mine||evVacant(r.holder_id));
 const evHomes=()=>[...new Map(EV.rows.map(r=>[r.home_id,{id:r.home_id,name:r.home}])).values()];
 const evByOffice=()=>evHomes().length>1&&EV.rows.some(evHeld);   // an office manager has one office only: the plain lock is enough
+const evUpper=()=>!!(EV.home.admin||EV.home.head)||(EV.home.units||[]).some(u=>+u.level<4)||evHomes().length>1;
+const evNm=s=>String(s??'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();
 function evRfPaint(){
   const e=document.getElementById('evRF'); if(!e) return; const f=EV.f,R=EV.rows,u=A=>[...new Map(A.filter(Boolean).map(x=>[x.id,x.name])).entries()],a=R.filter(r=>!f.c||evRc(r)?.id===f.c),b=a.filter(r=>!f.g||evRp(r,3)?.id===f.g);
   const held=new Map(); for(const r of R) if(evHeld(r)) held.set(r.home_id,(held.get(r.home_id)||0)+1);
   const C=u(R.map(evRc)),H=u(a.map(r=>evRp(r,3))),O=u(b.map(r=>({id:r.home_id,name:r.home}))).map(([i,n])=>[i,held.get(i)?`${n} — ${held.get(i)} عندك`:n]);
-  const s=(k,l,all,L,x='')=>L.length>1||f[k]?`<div class="field" style="margin:0"><label for="evR_${k}">${l}</label><select id="evR_${k}" class="input" onchange="EV.f.${k}=this.value;${x}EV.page=0;evTable()"><option value="">${all}</option>${L.map(([i,n])=>`<option value="${esc(i)}" ${f[k]===i?'selected':''}>${esc(n)}</option>`).join('')}</select></div>`:'';
+  const s=(k,l,all,L,x='')=>L.length>1||f[k]||(k==='o'&&L.length&&evUpper())?`<div class="field" style="margin:0"><label for="evR_${k}">${l}</label><select id="evR_${k}" class="input" onchange="EV.f.${k}=this.value;${x}EV.page=0;evTable()"><option value="">${all}</option>${L.map(([i,n])=>`<option value="${esc(i)}" ${f[k]===i?'selected':''}>${esc(n)}</option>`).join('')}</select></div>`:'';
   e.innerHTML=s('c','الإدارة المركزية / القطاع','الكل',C,"EV.f.g=EV.f.o='';")+s('g','الإدارة العامة','كل الإدارات العامة',H,"EV.f.o='';")+s('o','المكتب / الإدارة','كل المكاتب والإدارات',O);
 }
 const evOfH=o=>{ const H=EV.rows.filter(r=>r.home_id===o&&evHeld(r)),lv=Math.max(...H.map(r=>r.holder_level)); return H.filter(r=>r.holder_level===lv); };   // the lowest unit first when I run more than one
+// V49: offices whose people have all arrived and are all rated
+const evOkList=()=>evHomes().filter(h=>{ const L=EV.rows.filter(r=>r.home_id===h.id),H=evOfH(h.id); return H.length&&!L.some(r=>r.holder_id&&r.holder_level>H[0].holder_level)&&H.every(r=>r.self||r.grade); });
+const evReadyBtns=()=>evOkList().map(h=>`<button class="btn btn-success btn-sm" onclick="evOkOffice(${jsa(h.id)})">✅ ارفع ${esc(h.name)} (${evOfH(h.id).length})</button>`).join('');
 function evOfficeBar(){
-  if(evCycle()?.status!=='open') return ''; const o=EV.f.o; if(!o) return evByOffice()?'<button class="btn btn-outline btn-sm" onclick="evNextHome()">ابدأ مكتب مكتب</button>':'';
+  if(evCycle()?.status!=='open') return ''; const o=EV.f.o; if(!o) return evByOffice()?evReadyBtns()+'<button class="btn btn-outline btn-sm" onclick="evNextHome()">ابدأ مكتب مكتب</button>':'';
   const L=EV.rows.filter(r=>r.home_id===o),H=evOfH(o),name=L[0]?.home||'',lv=H[0]?.holder_level,low=H.length?L.filter(r=>r.holder_id&&r.holder_level>lv).length:0,miss=H.filter(r=>!r.self&&!r.grade).length;
   if(!H.length) return `<span class="subtle">${L.some(r=>r.mine)?'عندك للاعتماد النهائي.':EV.rows.some(evHeld)?'المكتب ده مفيش منه حد عندك دلوقتي.':''}</span>${EV.rows.some(evHeld)?'<button class="btn btn-outline btn-sm" onclick="evNextHome()">المكتب التالي</button>':''}`;
   if(!evByOffice()) return '';
@@ -33674,12 +33679,12 @@ function evOfficeBar(){
 }
 const evNextId=()=>{ const O=evHomes(),h=new Set(EV.rows.filter(evHeld).map(r=>r.home_id)),i=O.findIndex(o=>o.id===EV.f.o); return (O.slice(i+1).find(o=>h.has(o.id))||O.slice(0,Math.max(i,0)).find(o=>h.has(o.id)))?.id||''; };
 function evNextHome(){ const n=evNextId(); if(!n) return showToast('مفيش مكاتب تانية عندك دلوقتي','success'); EV.f={q:'',c:'',g:'',o:n,st:''}; EV.page=0; evTable(); }
-function evOkOffice(){
-  const o=EV.f.o,H=evOfH(o),n=k=>H.filter(r=>r.grade===k).length; if(EV.sv?.size) return showToast('استنى لحد ما الحفظ يخلص','danger');
-  const un=H.filter(r=>EV.d[r.id]); if(un.length) return showToast(`${un.length} موظف إجاباتهم ناقصة أو لم تُحفظ`,'danger');
+function evOkOffice(id){
+  const o=id||EV.f.o,H=evOfH(o),n=k=>H.filter(r=>r.grade===k).length; if(EV.sv?.size) return showToast('استنى لحد ما الحفظ يخلص','danger');
+  const un=H.filter(r=>EV.d[r.id]); if(un.length) return showToast(un.some(r=>!evLack(EV.d[r.id])&&evNeedsReason(r))?`${un.length} موظف تعديلهم لسه محتاج سبب مكتوب`:`${un.length} موظف إجاباتهم ناقصة أو لم تُحفظ`,'danger');
   if(!confirm(`موافقة على ${H[0].home}\n${H.length} موظف: أ ${n('A')} · ب ${n('B')} · ج ${n('C')} · د مستبعد ${n('D')} · ليس على رأس العمل ${n('X')}\n\nالمكتب ده بس هيطلع للمستوى الأعلى، ومش هتقدر تعدّله بعدها. تأكيد؟`)) return;
-  const nx=evNextId();
-  evDo(async()=>{ const k=await callRPC('eval_submit_office_v47',{p_cycle:EV.cycleId,p_unit:H[0].holder_id,p_home:o}); EV.f={q:'',c:'',g:'',o:nx,st:''}; EV.page=0; return k; },k=>`✅ تمت الموافقة على ${k} موظف${nx?'':' — خلصت كل المكاتب اللي عندك'}`);
+  const nx=id?'':evNextId(),end=!evHomes().some(h=>h.id!==o&&evOfH(h.id).length);
+  evDo(async()=>{ const k=await callRPC('eval_submit_office_v47',{p_cycle:EV.cycleId,p_unit:H[0].holder_id,p_home:o}); EV.f={q:'',c:'',g:'',o:nx,st:''}; EV.page=0; return k; },k=>`✅ تمت الموافقة على ${k} موظف${end?' — خلصت كل المكاتب اللي عندك':''}`);
 }
 async function evRate(){
   const c=evCycle(),box=document.getElementById('evBody');
@@ -33701,11 +33706,15 @@ async function evRate(){
       @media(max-width:820px){#evTable .table-wrap{overflow:visible;border:0;background:none}#evTable table,#evTable tbody,#evTable tr,#evTable td{display:block;width:100%;min-width:0}#evTable thead{display:none}
         #evTable tr{border:1px solid #D5DFE9;border-right:6px solid #0D55A3;border-radius:12px;margin-bottom:12px;padding:8px 4px;background:#fff}#evTable tr.ok{border-right-color:#1E7F55}#evTable tr.off{border-right-color:#5B6470;background:#F6F7F9}#evTable tr.need{border-right-color:#D97706;background:#FFF5E0}
         #evTable td{border:0;padding:6px 10px;white-space:normal}#evTable td[data-l]::before{content:attr(data-l);display:block;color:#5A6B7F;font-size:13px;margin-bottom:4px}#evTable td.nil{display:none}#evTable .ev-dd{font-size:16px}}
-    </style><div id="evAct"></div>
+    
+      #evMx{position:sticky;top:-10px;z-index:6;margin:12px 0 10px}.ev-mx{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:10px}
+      .ev-mx>div{border-radius:12px;padding:8px 12px;border:1px solid;border-right-width:6px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.ev-mx b{font-size:26px;line-height:1.2}.ev-mx i{font-style:normal;font-size:19px;font-weight:700;margin-inline-start:auto}.ev-mx span{font-weight:700;font-size:14px}
+      @media(max-width:820px){#evMx{position:static}.ev-mx{grid-template-columns:repeat(2,minmax(0,1fr))}.ev-mx>div{padding:6px 10px}}
+    </style><div id="evMx"></div><div id="evAct"></div>
     ${c.status==='open'?evWho(c):''}
     <div class="card">
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end;margin-bottom:10px"><div id="evRF" style="display:contents"></div>
-        <div class="field" style="margin:0"><label for="evRQ">بحث بالاسم أو الكود</label><input id="evRQ" class="input" value="${esc(EV.f.q)}" oninput="EV.f.q=this.value;EV.page=0;evTable()"></div></div>
+        <div class="field" style="margin:0"><label for="evRQ">بحث بالاسم أو الكود أو المكتب</label><input id="evRQ" class="input" value="${esc(EV.f.q)}" oninput="EV.f.q=this.value;EV.page=0;evTable()"></div></div>
       <div id="evOB" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
         <div id="evChips" style="display:flex;gap:6px;flex-wrap:wrap"></div>
@@ -33714,11 +33723,17 @@ async function evRate(){
 }
 /* progress, bulk grade, return, lock and the filter chips: redrawn after every answer */
 const evCanReturn=r=>r.mine&&evHome(r).id!==r.holder_id, evPicks=()=>!!EV.home.admin||EV.rows.some(evCanReturn);
+const EV_MX=[['A','أ','#E3F4EA','#1E7F55','#125C3B'],['B','ب','#E4EEFA','#0D55A3','#0B4482'],['C','ج','#FDF0DD','#A85B00','#7D4300'],['D','د مستبعد','#FBE6E4','#B3261E','#8C1D18'],['X','ليس على رأس العمل','#E6E9ED','#5B6470','#3A424C']];
+/* V49: count and share of every grade. Share = out of the rated people who are on duty; the numbers follow the structure filters. */
+function evMix(){
+  const e=document.getElementById('evMx'); if(!e) return; const I=evInF().filter(r=>!r.self),n=k=>I.filter(r=>r.grade===k).length,done=I.filter(r=>r.grade).length,on=done-n('X'),f=EV.f,w=f.o?I[0]?.home:f.g?evRp(I[0]||{},3)?.name:f.c?evRc(I[0]||{})?.name:'كل الموظفين اللي في نطاقك';
+  e.innerHTML=`<div class="card" style="margin:0;padding:12px 18px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><strong id="evDone">اتقيّم ${done} من ${I.length}</strong><div class="ev-bar"><b style="width:${I.length?100*done/I.length:0}%"></b></div><span class="subtle">${esc(w||'')} · النسبة من المُقيَّمين على رأس العمل (${on})</span></div>
+    <div class="ev-mx">${EV_MX.map(([k,l,bg,bd,tx])=>`<div data-g="${k}" style="background:${bg};border-color:${bd};color:${tx}"><span>${l}</span><b>${n(k)}</b>${k==='X'?'':`<i>${on?(100*n(k)/on).toFixed(1).replace('.0',''):0}%</i>`}</div>`).join('')}</div></div>`;
+}
 function evBars(){
   const a=document.getElementById('evAct'),h=document.getElementById('evChips'); if(!a||!h) return;
-  const c=evCycle(),mine=EV.rows.filter(r=>r.mine),all=(EV.home.admin||EV.home.head||!mine.length?EV.rows:mine).filter(r=>!r.self),done=all.filter(r=>r.grade).length,n=k=>all.filter(r=>r.grade===k).length;
-  a.innerHTML=`<div class="card" style="margin:12px 0 10px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><strong id="evDone">اتقيّم ${done} من ${all.length}</strong><div class="ev-bar"><b style="width:${all.length?100*done/all.length:0}%"></b></div>
-    <span class="subtle">أ ${n('A')} · ب ${n('B')} · ج ${n('C')} · د مستبعد ${n('D')} · ليس على رأس العمل ${n('X')}</span></div></div>${c.status==='open'?evActions(c,mine):''}`;
+  const c=evCycle(),mine=EV.rows.filter(r=>r.mine);
+  evMix(); a.innerHTML=c.status==='open'?evActions(c,mine):'';
   const I=evInF(); document.getElementById('evOB').innerHTML=evOfficeBar();
   h.innerHTML=[['','الكل',I.length],...Object.entries(EV_F).map(([k,[l,f]])=>[k,l,I.filter(f).length]).filter(x=>x[2]||x[0]===EV.f.st)].map(([k,l,x])=>`<button type="button" class="btn btn-sm ${EV.f.st===k?'btn-primary':'btn-outline'}" aria-pressed="${EV.f.st===k}" onclick="EV.f.st='${k}';EV.page=0;evTable()">${l} ${x}</button>`).join('');
 }
@@ -33762,7 +33777,7 @@ function evRowHtml(r){
     c2=off?nil:dd('g',{...EV_G,D:'د مستبعد'},x.g,'التقييم',x.g?(x.g==='D'?'vX':'v'+x.g):'go','اختر');
     c3=stop?nil:dd('w',EV_W,x.w,'الموقف من الأبحاث',x.w?'':'go','اختر');
     c4=stop?`<textarea class="ev-dd ${x.n.trim().length<10?'req':''}" rows="2" maxlength="1000" ${dis} aria-label="${off?'التفاصيل':'سبب الاستبعاد'} — ${esc(r.name)}" placeholder="${off?'السبب وتاريخ البداية *':'سبب الاستبعاد *'} (10 أحرف على الأقل)" oninput="evNote(${jsa(r.id)},this.value)" onchange="evTry(${jsa(r.id)})">${esc(x.n)}</textarea>`:x.w==='none'?dd('y',EV_Y,x.y,'سبب عدم الاشتراك',x.y?'':'req','اختر السبب *')+(evOth(x)?`<textarea class="ev-dd ${x.n.trim().length<3?'req':''}" style="margin-top:6px" rows="2" maxlength="1000" ${dis} aria-label="السبب — ${esc(r.name)}" placeholder="اكتب السبب *" oninput="evNote(${jsa(r.id)},this.value)" onchange="evTry(${jsa(r.id)})">${esc(x.n)}</textarea>`:''):'';
-    st=dis?'جارِ الحفظ…':d?(lack||'لم يُحفظ'):r.grade?(evNo(r)?'✓ بدون مكافأة':'✓ تم'):'لم يُقيَّم'; cls=d?'need':r.grade?(evNo(r)?'off':'ok'):'';
+    st=dis?'جارِ الحفظ…':d?(lack||(evNeedsReason(r)?'التعديل محتاج سبب عشان يتحفظ':'لم يُحفظ')):r.grade?(evNo(r)?'✓ بدون مكافأة':'✓ تم'):'لم يُقيَّم'; cls=d?'need':r.grade?(evNo(r)?'off':'ok'):'';
   }else if(r.self){ c1=c2=c3='—';c4='';st='يقيّمك المستوى الأعلى';cls=''; }
   else{ c1=!r.grade?'—':r.grade==='X'?EV_A[r.ans?.a]||EV_GX.X:'موجود';c2=!r.grade?'—':`<strong>${lock}${r.grade==='X'?'—':EV_GX[r.grade]}</strong>`;c3=r.grade?esc(EV_W[r.work]||'—'):'—';c4=esc(r.ans?.y==='other'?`أخرى: ${r.ans.n||''}`:EV_Y[r.ans?.y]||r.ans?.n||'');st=r.grade?(evNo(r)?'✓ بدون مكافأة':'✓ تم'):'لم يُقيَّم';cls=r.grade?(evNo(r)?'off':'ok'):''; }
   const odd=!r.self&&!d&&evOdd(r),col=cls==='need'?'#A14A00':cls==='ok'?'#1E7F55':cls==='off'?'#5B6470':'#B42318';
@@ -33771,9 +33786,9 @@ function evRowHtml(r){
     <td data-l="1. على رأس العمل؟">${c1}</td><td data-l="2. التقييم" class="${off&&can?'nil':''}">${c2}</td>
     <td data-l="3. الموقف من الأبحاث" class="${stop&&can?'nil':''}">${c3}${seats&&!stop?`<div class="subtle" style="font-size:12px">مسكّن: ${seats}</div>`:''}${odd?`<div style="color:#8A5A00;font-size:12px">⚠ ${odd}</div>`:''}</td>
     <td data-l="السبب أو التفاصيل" class="${c4?'':'nil'}">${c4||'—'}</td>
-    <td><strong style="color:${col}">${st}</strong>${d&&!dis?` <button class="btn btn-outline btn-sm" onclick="evUndo(${jsa(r.id)})">تراجع</button>${r.grade?'<div class="subtle" style="font-size:12px">الإجابة القديمة لسه محفوظة</div>':''}`:''}${evPicks()||EV.home.head?`<div class="subtle" style="font-size:12px">${r.holder?`عند: ${esc(r.holder)}`:'معتمد'}</div>`:''}${EV.home.admin||EV.home.head||r.mine?`<div style="margin-top:4px"><button class="btn btn-outline btn-sm" onclick="evLog(${jsa(r.id)},${jsa(r.name)})">السجل</button></div>`:''}</td></tr>`;
+    <td><strong style="color:${col}">${st}</strong>${d&&!dis?` ${lack?'':`<button class="btn btn-primary btn-sm" onclick="evTry(${jsa(r.id)})">${evNeedsReason(r)?'✍ اكتب السبب واحفظ':'💾 حفظ'}</button> `}<button class="btn btn-outline btn-sm" onclick="evUndo(${jsa(r.id)})">تراجع</button>${r.grade?'<div class="subtle" style="font-size:12px">الإجابة القديمة لسه محفوظة</div>':''}`:''}${evPicks()||EV.home.head?`<div class="subtle" style="font-size:12px">${r.holder?`عند: ${esc(r.holder)}`:'معتمد'}</div>`:''}${EV.home.admin||EV.home.head||r.mine?`<div style="margin-top:4px"><button class="btn btn-outline btn-sm" onclick="evLog(${jsa(r.id)},${jsa(r.name)})">السجل</button></div>`:''}</td></tr>`;
 }
-function evDraw(id){ const e=document.getElementById('evr_'+id),r=EV.rows.find(x=>x.id===id); if(e&&r) e.outerHTML=evRowHtml(r); evBars(); }
+function evDraw(id){ if(EV.f.st==='part'&&!Object.keys(EV.d).length) return evTable(); const e=document.getElementById('evr_'+id),r=EV.rows.find(x=>x.id===id); if(e&&r) e.outerHTML=evRowHtml(r); evBars(); }
 function evUndo(id){ delete EV.d[id]; evDraw(id); }
 function evNote(id,v){ const r=EV.rows.find(x=>x.id===id); EV.d[id]={...evCur(r),n:v}; }
 function evAns(id,k,v){
@@ -33795,7 +33810,7 @@ async function evTry(id){
   evDraw(id); evReason(evWhyTitle(r),`${r.name}: ${evAnsTxt(r.grade,r.grade?r.work:'',r.ans)} ← ${evAnsTxt(evSend(x).g,evSend(x).w,evSend(x))}`,go);
 }
 function evTable(){
-  const box=document.getElementById('evTable'); if(!box) return; evRfPaint(); const qi=document.getElementById('evRQ'); if(qi&&qi.value!==EV.f.q) qi.value=EV.f.q; evBars();
+  const box=document.getElementById('evTable'); if(!box) return; evRfPaint(); if(EV.f.st==='part'&&!evInF().some(EV_F.part[1])) EV.f.st=''; const qi=document.getElementById('evRQ'); if(qi&&qi.value!==EV.f.q) qi.value=EV.f.q; evBars();
   const all=evFiltered(),pages=Math.max(1,Math.ceil(all.length/EV_PAGE)); EV.page=Math.min(EV.page,pages-1);
   const list=all.slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE);
   box.innerHTML=all.length?`<div class="table-wrap"><table><thead><tr>
@@ -33850,7 +33865,18 @@ function evSubmit(unit){
   const c=evCycle(),rows=EV.rows.filter(r=>r.holder_id===unit),u=EV.home.units.find(x=>x.id===unit)||{name:rows[0]?.holder||''},fin=unit===c.sector_id;
   const n=k=>rows.filter(r=>r.grade===k).length,av=k=>rows.filter(r=>r.grade==='X'&&r.ans?.a===k).length;
   if(EV.sv?.size) return showToast('استنى لحد ما الحفظ يخلص','danger');
-  const un=rows.filter(r=>EV.d[r.id]); if(un.length){ EV.f.st='part'; EV.page=0; evTable(); return showToast(`${un.length} موظف إجاباتهم ناقصة أو لم تُحفظ`,'danger'); }
+  const un=rows.filter(r=>EV.d[r.id]); if(un.length){ EV.f.st='part'; EV.page=0; evTable(); return showToast(un.some(r=>!evLack(EV.d[r.id])&&evNeedsReason(r))?`${un.length} موظف تعديلهم لسه محتاج سبب مكتوب`:`${un.length} موظف إجاباتهم ناقصة أو لم تُحفظ`,'danger'); }
+  // V49: someone below is late: pass up the offices that are ready instead of holding everybody
+  const lv=rows[0]?.holder_level,low=EV.rows.filter(r=>r.holder_id&&r.holder_level>lv&&r.path.some(p=>p.id===unit));
+  if(low.length){
+    const by=new Map(); for(const r of low) by.set(r.holder,(by.get(r.holder)||0)+1); const wh=[...by].map(([k,v])=>`${k} (${v})`).join('، ');
+    if(fin) return showToast(`الاعتماد النهائي مستني موظفين لسه عند: ${wh}`,'danger');
+    const late=new Set(low.map(r=>r.home_id)),R=evHomes().filter(h=>!late.has(h.id)&&rows.some(r=>r.home_id===h.id)&&rows.filter(r=>r.home_id===h.id).every(r=>r.grade||r.self));
+    if(!R.length) return showToast(`مفيش مكتب جاهز كامل. لسه فيه موظفين عند: ${wh}`,'danger');
+    const N=rows.filter(r=>R.some(h=>h.id===r.home_id)).length;
+    if(!confirm(`رفع المكاتب الجاهزة للمستوى الأعلى:\n${R.map(h=>`• ${h.name} (${rows.filter(r=>r.home_id===h.id).length})`).join('\n')}\n\nالباقي هيستنى، لسه عند: ${wh}\n\nبعد الرفع مش هتقدر تعدّل المكاتب دي. تأكيد؟`)) return;
+    return evDo(async()=>{ for(const h of R) await callRPC('eval_submit_office_v47',{p_cycle:c.id,p_unit:unit,p_home:h.id}); return N; },k=>`✅ تم رفع ${k} موظف من ${R.length} مكتب`);
+  }
   if(!confirm(`${fin?'اعتماد نهائي للتقييم':'حفظ وقفل التقييم'} — ${u.name}\n${rows.length} موظف: أ ${n('A')} · ب ${n('B')} · ج ${n('C')} · د مستبعد ${n('D')}\nعلى رأس العمل ${rows.filter(r=>r.grade&&r.grade!=='X').length} · إجازة ${av('leave')} · منقطع ${av('absent')}\nراجع إن مفيش حد في إجازة طويلة متسجل «موجود».\n\n${fin?'بعد الاعتماد التقييم بيتقفل وتقدر تحدد المكافآت.':'بعد القفل مش هتقدر تعدّل، والتقييم بيروح للمستوى الأعلى. التعديل بعد كده بسبب مكتوب من المستوى الأعلى.'}\nتأكيد؟`)) return;
   evDo(()=>callRPC('eval_submit_v33',{p_cycle:c.id,p_unit:unit}),k=>fin?`✅ تم الاعتماد النهائي لـ${k} موظف`:`🔒 تم حفظ وقفل تقييم ${k} موظف`);
 }
