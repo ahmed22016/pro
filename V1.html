@@ -7835,7 +7835,7 @@ function openEndAssignmentModal(assignmentId, personName){
       </div>
       
       <div style="background:#FBF2E1;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:12px;color:var(--muted);">
-        🛡️ لا يتم إنهاء التسكين قبل فك أو نقل أي وحدات مرتبطة به وتوثيق ذلك في سجل الإطار.${isRequest?' الطلب لا يغيّر التسكين حتى اعتماده.':''}
+        🛡️ الاستمارات بتفضل باسم الباحث ده بعد الإنهاء. ولما تسكّن باحث جديد على الكود، انقل له المتبقي من تبويب «الإسناد ووحدات العمل»، والمستوفى بيفضل باسم القديم.${isRequest?' الطلب لا يغيّر التسكين حتى اعتماده.':''}
       </div>
       
       <div class="flex-end">
@@ -29205,6 +29205,24 @@ async function openAdminFrameReset(){
   }catch(e){showToast(e.message || 'تعذر تحميل معاينة الإطار','danger');}
 }
 
+/* V50: researchers whose work ended while open forms are still in their names */
+let hvL=[];
+async function hvLoad(pid){
+  const L=await callRPC('handover_list_v50',{p_project:pid}).catch(e=>{ console.warn(e); return []; }),e=document.getElementById('hvBox'); if(!e||state.activeProjectCache?.id!==pid) return; hvL=L||[];
+  e.innerHTML=!hvL.length?'':`<div class="card" style="border-right:6px solid #D97706;margin:12px 0"><strong>🔄 باحثين انتهى عملهم ولسه عندهم استمارات متبقية (${hvL.length})</strong><div class="subtle" style="margin:4px 0 10px">المتبقي بيتنقل للباحث الجديد، والمستوفى بيفضل باسم القديم لتوثيق المستحقات.</div>
+    <div class="table-wrap"><table><thead><tr><th>الكود</th><th>الباحث القديم</th><th>المتبقي</th><th>بيفضل باسمه</th><th>الباحث الجديد</th><th></th></tr></thead><tbody>${hvL.map(r=>`<tr><td>${esc(r.code)}<div class="subtle">${esc(r.gov||'')}</div></td><td>${esc(r.name)}<div class="subtle">انتهى ${esc(r.ended||'')}</div></td><td><strong>${r.open}</strong></td><td>${r.kept}</td><td>${r.next?esc(r.next.name):'<span class="subtle">الكود لسه شاغر</span>'}</td><td>${r.pending?`<span class="subtle">طلب نقل معلّق (${r.pending})</span>`:r.next?`<button class="btn btn-primary btn-sm" onclick="hvOpen(${jsa(r.id)})">🔄 إعادة إسناد المتبقي</button>`:'<span class="subtle">سكّن باحث جديد الأول</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+function hvOpen(id){
+  const r=hvL.find(x=>x.id===id); if(!r?.next) return; const q=['region','office'].includes(profile?.role);
+  showModal('hvModal',`<div class="modal-box"><h3>🔄 إعادة إسناد المتبقي: كود ${esc(r.code)}</h3><p class="sub">${r.open} استمارة هتتنقل من <strong>${esc(r.name)}</strong> إلى <strong>${esc(r.next.name)}</strong>.${r.kept?` و${r.kept} استمارة هتفضل باسم ${esc(r.name)}.`:''}</p>
+    <div class="field"><label for="hvR">سبب إعادة الإسناد * (10 أحرف على الأقل)</label><textarea id="hvR" class="input" rows="2">${esc('انتهاء عمل الباحث السابق'+(r.reason?`: ${r.reason}`:''))}</textarea></div>${q?'<p class="sub">الطلب هيروح لمدير المشروع أو المشرف العام للاعتماد.</p>':''}
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('hvModal')">إلغاء</button><button class="btn btn-primary" id="hvOk" onclick="hvGo(${jsa(id)})">${q?'📨 إرسال الطلب':'تنفيذ النقل'}</button></div></div>`);
+}
+async function hvGo(id){
+  const r=hvL.find(x=>x.id===id),w=document.getElementById('hvR').value.trim(),b=document.getElementById('hvOk'); if(w.length<10) return showToast('سبب إعادة الإسناد مطلوب (10 أحرف على الأقل)','danger'); b.disabled=true;
+  try{ const x=await callRPC('handover_reassign_v50',{p_old:r.id,p_new:r.next.id,p_reason:w}); closeModal('hvModal'); showToast(x.direct?`✅ اتنقلت ${x.count} استمارة إلى ${r.next.name}`:`✅ اتبعت طلب نقل ${x.count} استمارة للاعتماد`,'success'); c12027InvalidateFrameCache(); if(!x.direct) await refreshPendingCounts(); await renderProjectUnitsTab(state.activeProjectCache); }
+  catch(e){ showToast(e.message,'danger'); b.disabled=false; }
+}
 async function renderProjectUnitsTab(proj){
   const body = document.getElementById('projectBody');
 
@@ -29281,6 +29299,7 @@ async function renderProjectUnitsTab(proj){
           </button>
         </div>
       </div>
+      <div id="hvBox"></div>
 
       <div class="kpi-grid">
         <div class="kpi-card">
@@ -29412,7 +29431,7 @@ async function renderProjectUnitsTab(proj){
           <div class="icon"><span class="spinner"></span></div>
           <h3>جارِ تحميل السجلات...</h3>
         </div>
-      </div>`;
+      </div>`; hvLoad(proj.id);
 
     frameV11.offset = 0;
     resetFrameSelectionV11();
@@ -33619,7 +33638,8 @@ async function evPaint(){
   const money=h.admin||h.head;
   if(EV.view==='setup'&&!h.admin||['rewards','scope'].includes(EV.view)&&!money) EV.view='rate';
   if(!c && money && EV.view!=='setup') EV.view='scope';
-  const tabs=[...(money?[['scope','👥 دورة التقييم']]:[]),['rate','📝 التقييم'],...(money?[['rewards','💰 المكافآت']]:[]),...(h.admin?[['setup','⚙️ الهيكل والمديرون']]:[])];
+  if(EV.view==='offices'&&(!c||c.status==='draft'||!evUpper())) EV.view='rate';
+  const tabs=[...(money?[['scope','👥 دورة التقييم']]:[]),['rate','📝 التقييم'],...(c&&c.status!=='draft'&&evUpper()?[['offices','📊 موقف المكاتب']]:[]),...(money?[['rewards','💰 المكافآت']]:[]),...(h.admin?[['setup','⚙️ الهيكل والمديرون']]:[])];
   el.innerHTML=`<div class="card">
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -33630,7 +33650,7 @@ async function evPaint(){
     </div>
     ${h.units.length?`<div class="subtle" style="margin-top:8px">صفتك: ${h.units.map(u=>`${EV_L[u.level]} — ${esc(u.name)}`).join('، ')}</div>`:''}
   </div><div id="evBody"></div>`;
-  try{ await ({rate:evRate,rewards:evRewards,scope:evScope,setup:evSetup})[EV.view](); }catch(err){ showError('evBody',err.message); }
+  try{ await ({rate:evRate,rewards:evRewards,scope:evScope,setup:evSetup,offices:ofShow})[EV.view](); }catch(err){ showError('evBody',err.message); }
 }
 function evPickCycle(id){ EV.cycleId=id; EV.sel.clear(); EV.page=0; EV.f={q:'',c:'',g:'',o:'',st:''}; EV.rewards=EV.m=EV.cand=EV.pf=null; EV.pd={}; evPaint(); }
 function evView(v){ if(EV.view==='rewards'&&evDirty()&&!confirm('فيه أرقام لسه ما اتحفظتش. تخرج من غير حفظ؟')) return; EV.view=v; EV.sel.clear(); EV.page=0; EV.m=null; EV.pd={}; evPaint(); }
@@ -33657,7 +33677,7 @@ function evFiltered(){
 const evHeld=r=>evCycle()?.status==='open'&&!!r.holder_id&&r.holder_id!==evCycle().sector_id&&(r.mine||evVacant(r.holder_id));
 const evHomes=()=>[...new Map(EV.rows.map(r=>[r.home_id,{id:r.home_id,name:r.home}])).values()];
 const evByOffice=()=>evHomes().length>1&&EV.rows.some(evHeld);   // an office manager has one office only: the plain lock is enough
-const evUpper=()=>!!(EV.home.admin||EV.home.head)||(EV.home.units||[]).some(u=>+u.level<4)||evHomes().length>1;
+const evUpper=()=>!!(EV.home.admin||EV.home.head)||(EV.home.units||[]).some(u=>+u.level<4);
 const evNm=s=>String(s??'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();
 function evRfPaint(){
   const e=document.getElementById('evRF'); if(!e) return; const f=EV.f,R=EV.rows,u=A=>[...new Map(A.filter(Boolean).map(x=>[x.id,x.name])).entries()],a=R.filter(r=>!f.c||evRc(r)?.id===f.c),b=a.filter(r=>!f.g||evRp(r,3)?.id===f.g);
@@ -33685,6 +33705,57 @@ function evOkOffice(id){
   if(!confirm(`موافقة على ${H[0].home}\n${H.length} موظف: أ ${n('A')} · ب ${n('B')} · ج ${n('C')} · د مستبعد ${n('D')} · ليس على رأس العمل ${n('X')}\n\nالمكتب ده بس هيطلع للمستوى الأعلى، ومش هتقدر تعدّله بعدها. تأكيد؟`)) return;
   const nx=id?'':evNextId(),end=!evHomes().some(h=>h.id!==o&&evOfH(h.id).length);
   evDo(async()=>{ const k=await callRPC('eval_submit_office_v47',{p_cycle:EV.cycleId,p_unit:H[0].holder_id,p_home:o}); EV.f={q:'',c:'',g:'',o:nx,st:''}; EV.page=0; return k; },k=>`✅ تمت الموافقة على ${k} موظف${end?' — خلصت كل المكاتب اللي عندك':''}`);
+}
+/* ===== V50: offices report (levels above the office) ===== */
+const OF_S={done:['✅ جاهز','#E3F4EA','#125C3B','#1E7F55'],part:['⏳ اترفع جزء','#FDF0DD','#7D4300','#D97706'],work:['✍ جارٍ التقييم','#E4EEFA','#0B4482','#0D55A3'],none:['⚪ لم يبدأ','#E6E9ED','#3A424C','#8A95A3']};
+const ofPc=(a,b)=>b?(100*a/b).toFixed(1).replace('.0','')+'%':'—';
+function ofBuild(rows,x){
+  const U=new Map(x.units.map(u=>[u.id,u])),M=new Set(x.mgr_rows),B=new Map();
+  for(const r of rows.filter(r=>!r.self)){ let o=B.get(r.home_id); if(!o){ const p=r.hpath||[],me=p.at(-1)||{id:r.home_id,name:r.home,level:4}; B.set(r.home_id,o={id:r.home_id,name:r.home,lv:+me.level,gd:p.find(q=>+q.level===3)||null,cd:p.find(q=>+q.level===2)||null,ord:p.map(q=>q.name).join('›'),n:0,done:0,g:{A:0,B:0,C:0,D:0,X:0},h:new Map(),st:[]}); }
+    o.n++; if(r.grade){ o.done++; o.g[r.grade]=(o.g[r.grade]||0)+1; } const k=r.holder||'اعتماد نهائي'; o.h.set(k,{n:(o.h.get(k)?.n||0)+1,id:r.holder_id,l:r.holder_level??0}); if(!M.has(r.id)) o.st.push(r); }
+  for(const o of B.values()){ const L=o.st.length?o.st:rows.filter(r=>r.home_id===o.id&&!r.self),at=L.filter(r=>r.holder_id===o.id).length,gr=L.filter(r=>r.grade).length,u=U.get(o.id)||{};
+    o.mgr=u.mgr||''; o.warn=at&&!u.mgr?'مفيش مدير متسجل على المكتب':at&&u.first?'المدير لسه ما فعّلش حسابه':'';
+    o.s=o.lv<4?(gr===L.length?'done':gr?'work':'none'):!at&&gr===L.length?'done':at&&at<L.length?'part':gr?'work':'none'; }
+  return {U,L:[...B.values()].sort((a,b)=>a.ord.localeCompare(b.ord,'ar'))};
+}
+const ofSum=L=>({n:L.reduce((s,o)=>s+o.n,0),done:L.reduce((s,o)=>s+o.done,0),g:Object.fromEntries(EV_MX.map(([k])=>[k,L.reduce((s,o)=>s+(o.g[k]||0),0)]))});
+const ofOn=g=>g.A+g.B+g.C+g.D;
+const ofGrp=o=>o.gd||o.cd||{id:'x',name:'رئاسة القطاع'};
+async function ofShow(){
+  const c=evCycle(),box=document.getElementById('evBody'); box.innerHTML='<div class="empty-rich"><span class="spinner"></span></div>';
+  const [data,x]=await Promise.all([callRPC('eval_list_v33',{p_cycle:c.id}),callRPC('eval_offices_v50',{p_cycle:c.id})]);
+  if(EV.cycleId!==c.id||EV.view!=='offices'||!document.getElementById('evBody')) return;
+  EV.rows=data.rows; EV.of={...ofBuild(data.rows,x),c:EV.of?.c||'',s:EV.of?.s||''}; if(EV.of.c&&!EV.of.L.some(o=>o.cd?.id===EV.of.c)) EV.of.c='';
+  box.innerHTML=`<style>.of-k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0}.of-k>div{background:#fff;border:1px solid #D9E3ED;border-top:4px solid;border-radius:14px;padding:12px 16px}.of-k b{display:block;font-size:30px;line-height:1.25;color:#0B2545}.of-k span{color:#5A6B7F;font-size:13px}.ev-bar{height:9px;border-radius:9px;background:#E1E8F0;overflow:hidden;margin-top:5px}.ev-bar b{display:block;height:100%;background:#1E7F55}
+    .ev-mx{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.ev-mx>div{border-radius:12px;padding:8px 12px;border:1px solid;border-right-width:6px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.ev-mx b{font-size:24px}.ev-mx i{font-style:normal;font-size:18px;font-weight:700;margin-inline-start:auto}.ev-mx span{font-weight:700;font-size:14px}
+    #ofT table{width:100%;border-collapse:collapse;min-width:0}#ofT th{white-space:normal;font-size:13px}#ofT td{vertical-align:middle;padding:9px 10px;white-space:normal}#ofT .sb{color:#5A6B7F;font-size:12px;font-weight:400}#ofT .n,#ofT .gc{text-align:center}#ofT .n b{font-size:18px}#ofT .gc b{display:inline-block;min-width:32px;border-radius:8px;padding:3px 6px;font-size:16px}#ofT .gc small{display:block;color:#5A6B7F}#ofT .pg{min-width:130px}#ofT .wh{font-size:13px}#ofT .st span{border-radius:20px;padding:5px 11px;font-weight:700;font-size:13px;white-space:nowrap}#ofT .lk{background:none;border:0;padding:4px 0;font:inherit;font-weight:700;color:#0B4482;cursor:pointer;text-align:right;text-decoration:underline;text-underline-offset:3px}
+    #ofT table tbody tr.gr td{background:#0B2F5B!important;color:#fff!important;font-weight:700}#ofT table tbody tr.gr .sb{color:#C9D8E8!important}#ofT table tbody tr.gr.cd td{background:#061B38!important}
+    @media(max-width:820px){.of-k,.ev-mx{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.of-k b{font-size:24px}#ofT .table-wrap{border:0;background:none;overflow:visible}#ofT table,#ofT tbody{display:block}#ofT thead,#ofT .em{display:none}#ofT tr{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid #D5DFE9;border-radius:12px;margin-bottom:10px;overflow:hidden;background:#fff}#ofT td{border:0;padding:6px 8px}#ofT .nm{grid-column:1/4;order:1}#ofT .st{grid-column:4/6;order:2;align-self:center;padding:4px}#ofT .n{display:none}#ofT .pg{grid-column:1/6;order:3}#ofT .gc{order:4}#ofT .gc::before{content:attr(data-l);display:block;font-size:11px;color:#5A6B7F}#ofT .wh{grid-column:1/6;order:5;background:#F6F8FB}#ofT tr.gr{display:flex;flex-wrap:wrap;background:#0B2F5B}#ofT tr.gr.cd{background:#061B38}#ofT tr.gr .gc{display:none}}
+  </style><div id="ofB"></div>`; ofDraw();
+}
+function ofView(){ const f=EV.of; return f.L.filter(o=>!f.c||o.cd?.id===f.c); }
+function ofDraw(){
+  const e=document.getElementById('ofB'); if(!e) return; const f=EV.of,V=ofView(),A=V.filter(o=>o.lv===4),T=V.filter(o=>o.lv<4),t=ofSum(A),cds=[...new Map(f.L.filter(o=>o.cd).map(o=>[o.cd.id,o.cd.name])).entries()],n=k=>A.filter(o=>o.s===k).length;
+  const cell=(g,k,on,b=1)=>{ const m=EV_MX.find(z=>z[0]===k); return `<td class="gc" data-l="${m[1]}">${b?`<b style="${g[k]?`background:${m[2]};color:${m[4]}`:'color:#7A8794'}">${g[k]}</b>${k!=='X'&&g[k]?`<small>${ofPc(g[k],on)}</small>`:''}`:g[k]}</td>`; };
+  const row=o=>{ const s=OF_S[o.s],on=ofOn(o.g); return `<tr><td class="nm" style="border-right:5px solid ${s[3]}"><button type="button" class="lk" onclick="ofOpen(${jsa(o.id)})">${esc(o.name)}</button><div class="sb">${esc(o.mgr||'شاغر')}</div></td><td class="n"><b>${o.n}</b></td><td class="pg"><div style="display:flex;justify-content:space-between"><b>${o.done} من ${o.n}</b><span>${ofPc(o.done,o.n)}</span></div><div class="ev-bar"><b style="width:${o.n?100*o.done/o.n:0}%"></b></div></td>${EV_MX.map(([k])=>cell(o.g,k,on)).join('')}<td class="wh">${[...o.h].sort((a,b)=>b[1].l-a[1].l).map(([k,h])=>{ const m=EV.of.U.get(h.id)?.mgr; return `<div>${esc(k)}${m&&h.id!==o.id?` <span class="sb">(${esc(m)})</span>`:''}: <b>${h.n}</b></div>`; }).join('')}${o.warn?`<div style="color:#B3261E;font-weight:700">⚠ ${esc(o.warn)}</div>`:''}</td><td class="st"><span style="background:${s[1]};color:${s[2]};border:1px solid ${s[3]}">${s[0]}</span></td></tr>`; };
+  const head=(g,L,cd)=>{ const s=ofSum(L),u=EV.of.U.get(g.id); return `<tr class="gr ${cd?'cd':''}"><td>${esc(g.name)}<div class="sb">${esc(u?u.mgr||'المدير شاغر':'')}</div></td><td class="n">${s.n}</td><td>${s.done} من ${s.n} (${ofPc(s.done,s.n)})</td>${EV_MX.map(([k])=>cell(s.g,k,1,0)).join('')}<td class="em"></td><td>${L.filter(o=>o.s==='done').length} من ${L.length} جاهز</td></tr>`; };
+  const S=A.filter(o=>!f.s||o.s===f.s); let h='';
+  for(const cd of [...new Map(S.map(o=>[o.cd?.id||'x',o.cd||{id:'x',name:'رئاسة القطاع'}])).values()]){ const C=S.filter(o=>(o.cd?.id||'x')===cd.id),all=A.filter(o=>(o.cd?.id||'x')===cd.id);
+    if(cds.length>1) h+=head(cd,all,1);
+    for(const g of [...new Map(C.map(o=>[ofGrp(o).id,ofGrp(o)])).values()]){ if(g.id!==cd.id||cds.length<2) h+=head(g,all.filter(o=>ofGrp(o).id===g.id)); h+=C.filter(o=>ofGrp(o).id===g.id).map(row).join(''); } }
+  if(!f.s&&T.length) h+=head({id:'t',name:'موظفو الإدارات نفسها'},T)+T.map(row).join('');
+  e.innerHTML=`<div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:end">${cds.length>1?`<div class="field" style="margin:0"><label for="ofC">الإدارة المركزية</label><select id="ofC" class="input" onchange="EV.of.c=this.value;ofDraw()"><option value="">الكل</option>${cds.map(([i,m])=>`<option value="${esc(i)}" ${f.c===i?'selected':''}>${esc(m)}</option>`).join('')}</select></div>`:''}<span style="flex:1"></span><button class="btn btn-outline btn-sm" onclick="ofExcel()">⬇ إكسل</button><button class="btn btn-outline btn-sm" onclick="ofPrint()">🖨 طباعة</button></div>
+    <div class="of-k"><div style="border-top-color:#0B2F5B"><span>المستهدف تقييمه</span><b>${t.n}</b><span>في ${A.length} مكتب</span></div><div style="border-top-color:#1E7F55"><span>اتقيّم</span><b>${t.done}</b><span>${ofPc(t.done,t.n)} من المستهدف</span></div><div style="border-top-color:#D97706"><span>باقي</span><b>${t.n-t.done}</b><span>${ofPc(t.n-t.done,t.n)}</span></div><div style="border-top-color:#0D55A3"><span>مكاتب جاهزة</span><b>${n('done')} من ${A.length}</b><span>اترفعت كلها للمستوى الأعلى</span></div></div>
+    <div class="card" style="margin-bottom:12px;padding:14px 18px"><strong style="display:block;margin-bottom:8px">توزيع الفئات في كل المكاتب</strong><div class="ev-mx">${EV_MX.map(([k,l,bg,bd,tx])=>`<div style="background:${bg};border-color:${bd};color:${tx}"><span>${l}</span><b>${t.g[k]}</b>${k==='X'?'':`<i>${ofPc(t.g[k],ofOn(t.g))}</i>`}</div>`).join('')}</div></div>
+    <div class="card" id="ofT"><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${[['','الكل',A.length],...Object.entries(OF_S).map(([k,s])=>[k,s[0],n(k)])].map(([k,l,x])=>`<button type="button" class="btn btn-sm ${f.s===k?'btn-primary':'btn-outline'}" aria-pressed="${f.s===k}" onclick="EV.of.s='${k}';ofDraw()">${l} ${x}</button>`).join('')}</div>
+    ${h?`<div class="table-wrap"><table><thead><tr><th>المكتب والمدير</th><th>القوة</th><th>اتقيّم</th>${EV_MX.map(m=>`<th style="text-align:center">${m[1]}</th>`).join('')}<th>عند مين دلوقتي</th><th>الحالة</th></tr></thead><tbody>${h}</tbody></table></div>`:'<div class="empty-rich"><h3>مفيش مكاتب في الحالة دي دلوقتي</h3></div>'}</div>`;
+}
+function ofOpen(id){ EV.f={q:'',c:'',g:'',o:id,st:''}; evView('rate'); }
+const ofRows=()=>ofView().map(o=>({'الإدارة المركزية':o.cd?.name||'','الإدارة العامة':o.gd?.name||'','المكتب / الإدارة':o.name,'المدير':o.mgr||'شاغر','القوة':o.n,'اتقيّم':o.done,'باقي':o.n-o.done,'نسبة الإنجاز':ofPc(o.done,o.n),...Object.fromEntries(EV_MX.flatMap(([k,l])=>k==='X'?[[l,o.g[k]]]:[[l,o.g[k]],['نسبة '+l,ofPc(o.g[k],ofOn(o.g))]])),'عند مين دلوقتي':[...o.h].map(([k,h])=>`${k}: ${h.n}`).join('، '),'الحالة':OF_S[o.s][0].replace(/^\S+\s/,''),'تنبيه':o.warn}));
+function ofExcel(){ exportToExcel([{name:'موقف المكاتب',rows:ofRows()}],`موقف_المكاتب_${String(evCycle().title).replace(/[\\/:*?"<>|\s]+/g,'_')}.xlsx`); }
+function ofPrint(){
+  const R=ofRows(),w=window.open('','_blank'); if(!w) return showToast('اسمح بفتح النوافذ المنبثقة للطباعة','danger'); const K=['المكتب / الإدارة','المدير','القوة','اتقيّم','نسبة الإنجاز','أ','ب','ج','د مستبعد','ليس على رأس العمل','عند مين دلوقتي','الحالة'],t=ofSum(ofView().filter(o=>o.lv===4));
+  w.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>موقف المكاتب</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial,sans-serif;font-size:11pt}h1{font-size:15pt;margin:0 0 4px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #556;padding:4px 6px;text-align:right;font-size:9.5pt}th{background:#0B2F5B;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr{break-inside:avoid}</style></head><body><h1>موقف تقييم المكاتب: ${esc(evCycle().title)}</h1><p>المكاتب: المستهدف ${t.n}، اتقيّم ${t.done} (${ofPc(t.done,t.n)})، باقي ${t.n-t.done}. بتاريخ ${new Date().toLocaleDateString('ar-EG')}</p><table><thead><tr>${K.map(k=>`<th>${k}</th>`).join('')}</tr></thead><tbody>${R.map(r=>`<tr>${K.map(k=>`<td>${esc(String(r[k]??''))}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`); w.document.close(); w.focus(); setTimeout(()=>w.print(),300);
 }
 async function evRate(){
   const c=evCycle(),box=document.getElementById('evBody');
