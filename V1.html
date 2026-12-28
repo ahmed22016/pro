@@ -33572,9 +33572,10 @@ window.addEventListener('beforeunload', e => { if(gbHasUnsaved() && state?.tab==
 const EV={home:null,for:null,cycleId:null,view:'rate',rows:[],sel:new Set(),f:{q:'',c:'',g:'',o:'',st:''},page:0,d:{},busy:false,rewards:null,m:null,cand:null,S:null};
 const EV_G={A:'أ',B:'ب',C:'ج'}, EV_W={research:'مشترك في بحث حاليًا',stats:'متاح وغير مشترك في بحث حاليًا',none:'لا يشترك في الأبحاث نهائيًا'};
 /* V43: four questions per employee. D = excluded, X = not at work: no rating, no reward. */
-const EV_GX={...EV_G,D:'د — مستبعد من التقييم',X:'ليس على رأس العمل'}, EV_A={leave:'إجازة',absent:'منقطع عن العمل'}, EV_Y={health:'ظروف صحية',age:'كبر السن',self:'رغبته الشخصية',level:'مستواه لا يناسب العمل البحثي'};
+const EV_GX={...EV_G,D:'د — مستبعد من التقييم',X:'ليس على رأس العمل'}, EV_A={leave:'إجازة',absent:'منقطع عن العمل'}, EV_Y={health:'ظروف صحية',age:'كبر السن',self:'رغبته الشخصية',level:'مستواه لا يناسب العمل البحثي',other:'أخرى (اذكر السبب)'};
+const evOth=x=>x.w==='none'&&x.y==='other';   // V48: a reason in the manager's own words
 const evNo=r=>r.grade==='D'||r.grade==='X';
-const evAnsTxt=(g,w,a={})=>!g?'—':[EV_GX[g],g==='X'?EV_A[a?.a]:'',EV_W[w]||'',EV_Y[a?.y]||'',a?.n||''].filter(Boolean).join(' · ');
+const evAnsTxt=(g,w,a={})=>!g?'—':[EV_GX[g],g==='X'?EV_A[a?.a]:'',EV_W[w]||'',a?.y==='other'?'أخرى':EV_Y[a?.y]||'',a?.n||''].filter(Boolean).join(' · ');
 const EV_L={1:'رئيس القطاع',2:'الإدارة المركزية',3:'المدير العام',4:'مدير المكتب / الإدارة'};
 const EV_LV={1:'القطاع',2:'الإدارة المركزية',3:'الإدارة العامة',4:'مكتب / إدارة'};
 const EV_K={internal:'المعينون',outsourced:'الاستعانة',public_service:'الخدمة العامة',temp_labor:'العمالة المؤقتة'},EV_P={regions:'الأقاليم',sector:'القطاع'};
@@ -33748,9 +33749,9 @@ function evActions(c,mine){
 /* ---- answers chosen from lists inside the table. EV.d holds answers that are not saved yet; a complete answer is saved at once. ---- */
 const evSaved=r=>({at:r.grade==='X'?r.ans?.a||'leave':'on',g:r.grade==='X'?'':r.grade||'',w:r.work||'',y:r.ans?.y||'',n:r.ans?.n||''});
 const evCur=r=>EV.d[r.id]||evSaved(r);
-const evLack=x=>x.at!=='on'?(x.n.trim().length<10?'اكتب التفاصيل':''):!x.g?'لم يُقيَّم':x.g==='D'?(x.n.trim().length<10?'اكتب السبب':''):!x.w?'اختر موقف الأبحاث':x.w==='none'&&!x.y?'اختر السبب':'';
+const evLack=x=>x.at!=='on'?(x.n.trim().length<10?'اكتب التفاصيل':''):!x.g?'لم يُقيَّم':x.g==='D'?(x.n.trim().length<10?'اكتب السبب':''):!x.w?'اختر موقف الأبحاث':x.w==='none'&&!x.y?'اختر السبب':evOth(x)&&x.n.trim().length<3?'اكتب السبب':'';
 const evTodo=()=>evFiltered().filter(r=>evCan(r)&&!r.grade&&evCur(r).at==='on'&&evCur(r).g!=='D');
-const evSend=x=>x.at!=='on'?{g:'X',a:x.at,n:x.n.trim()}:x.g==='D'?{g:'D',n:x.n.trim()}:{g:x.g,w:x.w,y:x.w==='none'?x.y:null};
+const evSend=x=>x.at!=='on'?{g:'X',a:x.at,n:x.n.trim()}:x.g==='D'?{g:'D',n:x.n.trim()}:{g:x.g,w:x.w,y:x.w==='none'?x.y:null,n:evOth(x)?x.n.trim():null};
 function evRowHtml(r){
   const can=evCan(r),x=evCur(r),d=!!EV.d[r.id],lack=evLack(x),off=x.at!=='on',stop=off||x.g==='D',dis=EV.sv?.has(r.id)?'disabled':'',nil='<span class="subtle">غير مطلوب</span>';
   const dd=(k,o,v,l,cls,ph)=>`<select class="ev-dd ${cls}" ${dis} data-k="${k}" aria-label="${l} — ${esc(r.name)}" onchange="evAns(${jsa(r.id)},'${k}',this.value)">${ph?`<option value="" ${v?'':'selected'} disabled>${ph}</option>`:''}${Object.entries(o).map(([a,b])=>`<option value="${a}" ${a===v?'selected':''}>${b}</option>`).join('')}</select>`;
@@ -33760,10 +33761,10 @@ function evRowHtml(r){
     c1=dd('at',{on:'موجود',...EV_A},x.at,'على رأس العمل',off?'vX':'');
     c2=off?nil:dd('g',{...EV_G,D:'د مستبعد'},x.g,'التقييم',x.g?(x.g==='D'?'vX':'v'+x.g):'go','اختر');
     c3=stop?nil:dd('w',EV_W,x.w,'الموقف من الأبحاث',x.w?'':'go','اختر');
-    c4=stop?`<textarea class="ev-dd ${x.n.trim().length<10?'req':''}" rows="2" maxlength="1000" ${dis} aria-label="${off?'التفاصيل':'سبب الاستبعاد'} — ${esc(r.name)}" placeholder="${off?'السبب وتاريخ البداية *':'سبب الاستبعاد *'} (10 أحرف على الأقل)" oninput="evNote(${jsa(r.id)},this.value)" onchange="evTry(${jsa(r.id)})">${esc(x.n)}</textarea>`:x.w==='none'?dd('y',EV_Y,x.y,'سبب عدم الاشتراك',x.y?'':'req','اختر السبب *'):'';
+    c4=stop?`<textarea class="ev-dd ${x.n.trim().length<10?'req':''}" rows="2" maxlength="1000" ${dis} aria-label="${off?'التفاصيل':'سبب الاستبعاد'} — ${esc(r.name)}" placeholder="${off?'السبب وتاريخ البداية *':'سبب الاستبعاد *'} (10 أحرف على الأقل)" oninput="evNote(${jsa(r.id)},this.value)" onchange="evTry(${jsa(r.id)})">${esc(x.n)}</textarea>`:x.w==='none'?dd('y',EV_Y,x.y,'سبب عدم الاشتراك',x.y?'':'req','اختر السبب *')+(evOth(x)?`<textarea class="ev-dd ${x.n.trim().length<3?'req':''}" style="margin-top:6px" rows="2" maxlength="1000" ${dis} aria-label="السبب — ${esc(r.name)}" placeholder="اكتب السبب *" oninput="evNote(${jsa(r.id)},this.value)" onchange="evTry(${jsa(r.id)})">${esc(x.n)}</textarea>`:''):'';
     st=dis?'جارِ الحفظ…':d?(lack||'لم يُحفظ'):r.grade?(evNo(r)?'✓ بدون مكافأة':'✓ تم'):'لم يُقيَّم'; cls=d?'need':r.grade?(evNo(r)?'off':'ok'):'';
   }else if(r.self){ c1=c2=c3='—';c4='';st='يقيّمك المستوى الأعلى';cls=''; }
-  else{ c1=!r.grade?'—':r.grade==='X'?EV_A[r.ans?.a]||EV_GX.X:'موجود';c2=!r.grade?'—':`<strong>${lock}${r.grade==='X'?'—':EV_GX[r.grade]}</strong>`;c3=r.grade?esc(EV_W[r.work]||'—'):'—';c4=esc(EV_Y[r.ans?.y]||r.ans?.n||'');st=r.grade?(evNo(r)?'✓ بدون مكافأة':'✓ تم'):'لم يُقيَّم';cls=r.grade?(evNo(r)?'off':'ok'):''; }
+  else{ c1=!r.grade?'—':r.grade==='X'?EV_A[r.ans?.a]||EV_GX.X:'موجود';c2=!r.grade?'—':`<strong>${lock}${r.grade==='X'?'—':EV_GX[r.grade]}</strong>`;c3=r.grade?esc(EV_W[r.work]||'—'):'—';c4=esc(r.ans?.y==='other'?`أخرى: ${r.ans.n||''}`:EV_Y[r.ans?.y]||r.ans?.n||'');st=r.grade?(evNo(r)?'✓ بدون مكافأة':'✓ تم'):'لم يُقيَّم';cls=r.grade?(evNo(r)?'off':'ok'):''; }
   const odd=!r.self&&!d&&evOdd(r),col=cls==='need'?'#A14A00':cls==='ok'?'#1E7F55':cls==='off'?'#5B6470':'#B42318';
   return `<tr id="evr_${r.id}" class="${cls}">${evPicks()?`<td class="${can?'':'nil'}">${can?`<input type="checkbox" aria-label="تحديد ${esc(r.name)}" ${EV.sel.has(r.id)?'checked':''} onchange="evPick(${jsa(r.id)},this.checked)">`:''}</td>`:''}
     <td><strong>${esc(r.name)}</strong><div class="subtle">${esc([r.code,evJob(r.job),EV_K[r.cat],r.home].filter(Boolean).join(' · '))}</div>${r.returned?`<div style="color:var(--danger,#B42318);font-size:12px">↩ ${esc(r.returned)}</div>`:''}${(r.trail||[]).map(t=>`<div class="subtle" style="font-size:12px">${EV_L[t.level]}: ${esc(evAnsTxt(t.g,t.w))}</div>`).join('')}</td>
@@ -33777,7 +33778,7 @@ function evUndo(id){ delete EV.d[id]; evDraw(id); }
 function evNote(id,v){ const r=EV.rows.find(x=>x.id===id); EV.d[id]={...evCur(r),n:v}; }
 function evAns(id,k,v){
   const r=EV.rows.find(x=>x.id===id),o=evCur(r),x={...o,[k]:v};
-  if((k==='at'&&(v==='on')!==(o.at==='on'))||(k==='g'&&(v==='D')!==(o.g==='D'))) x.n='';
+  if((k==='at'&&(v==='on')!==(o.at==='on'))||(k==='g'&&(v==='D')!==(o.g==='D'))||evOth(x)!==evOth(o)) x.n='';
   if(k==='at'&&v==='on'&&!x.w&&r.seats?.length) x.w='research';
   EV.d[id]=x; evTry(id);
   if(evLack(x)&&evLack(x)!=='لم يُقيَّم') document.querySelector(`#evr_${id} .ev-dd.req, #evr_${id} .ev-dd.go`)?.focus();
@@ -33826,8 +33827,8 @@ function evBulk(){
   const rows=all.filter(r=>{ const x=evCur(r); return x.at==='on'&&!evLack({...x,g}); }),skip=all.length-rows.length;
   if(!rows.length) return showToast('اختر موقفهم من الأبحاث الأول','danger');
   const run=async t=>evDo(async()=>{
-    const m=new Map(); for(const r of rows){ const x=evCur(r),k=x.w+'|'+(x.w==='none'?x.y:''); m.has(k)||m.set(k,[]); m.get(k).push(r); }
-    let n=0; for(const [k,l] of m){ const [w,y]=k.split('|'); n+=await evApply(l,{g,w,y},t); for(const r of l) delete EV.d[r.id]; } EV.sel.clear(); EV.bg=''; return n; },n=>`✅ تم تقييم ${n} موظف${skip?` — و${skip} محتاجين مراجعة فردية`:''}`);
+    const m=new Map(); for(const r of rows){ const x=evCur(r),k=JSON.stringify([x.w,x.w==='none'?x.y:'',evOth(x)?x.n.trim():'']); m.has(k)||m.set(k,[]); m.get(k).push(r); }
+    let n=0; for(const [k,l] of m){ const [w,y,o]=JSON.parse(k); n+=await evApply(l,{g,w,y,n:o},t); for(const r of l) delete EV.d[r.id]; } EV.sel.clear(); EV.bg=''; return n; },n=>`✅ تم تقييم ${n} موظف${skip?` — و${skip} محتاجين مراجعة فردية`:''}`);
   const ch=rows.filter(evNeedsReason); if(ch.length) return evReason(evWhyTitle(ch[0]),`${rows.length} موظف ← تقييم ${EV_G[g]}`,run);
   if(confirm(`تقييم ${EV_G[g]} لـ${rows.length} موظف${skip?`\n${skip} موظف مش هيتغيروا: محتاجين مراجعة فردية`:''}\nتأكيد؟`)) run(null);
 }
@@ -33929,7 +33930,7 @@ function evMoneyInit(d){
   const s=v=>v===null||v===undefined?'':String(Number(v)),m={b:s(d.budget),r:s(d.reserve??0),base:s(d.base),t:d.title||`مكافأة تقييم الأداء — ${evCycle().title}`,no:d.dno||'',dt:d.ddate||'',k:{}};
   for(const k of d.cats){ m.k[k]={}; for(const g in EV_G) for(const w in EV_W) m.k[k][g+w]=s(d.rates?.[k]?.cells?.[g]?.[w]); } return m;
 }
-const evPs=r=>({g:r.grade,w:r.work||'',y:r.ans?.y||'',gn:r.grade==='D'?r.ans?.n||'':'',e:Number(r.extra)||0,p:r.pay!==false,s:r.skip||'',t:r.note||''});
+const evPs=r=>({g:r.grade,w:r.work||'',y:r.ans?.y||'',gn:r.grade==='D'||r.ans?.y==='other'?r.ans?.n||'':'',e:Number(r.extra)||0,p:r.pay!==false,s:r.skip||'',t:r.note||''});
 const evPc=r=>EV.pd[r.id]||evPs(r), evPno=x=>x.g==='D'||x.g==='X';
 const evCoef=(cat,g,w)=>g==='D'||g==='X'?0:evNum(EV.m.k[cat]?.[g+w]);
 /* same rule as the database: nearest whole pound, then the extra. null = the coefficient or the base is not filled yet */
@@ -34005,7 +34006,7 @@ function evLive(){
   document.getElementById('evSg').innerHTML=EV.rewards.status==='paid'?'<span class="subtle">الكشف معتمد</span>':g.e?`<button class="btn btn-outline btn-sm" onclick="evBase(${g.e})">بالضبط: ${fmtNum(g.e)}</button><button class="btn btn-primary btn-sm" onclick="evBase(${g.c})">مقفول: ${fmtNum(g.c)}</button><span class="subtle" style="align-self:center">${fmtNum(g.has)} ÷ مجموع المعاملات الأصلي ${Math.round(g.s*100)/100}</span>`:'<span class="subtle">اكتب المبالغ والمعاملات عشان يظهر المقترح.</span>';
   evPayTable();
 }
-const evPLack=x=>x.g==='D'&&x.gn.trim().length<10?'gn':!evPno(x)&&!x.w?'w':!evPno(x)&&x.w==='none'&&!x.y?'y':!x.p&&x.s.trim().length<10?'s':'';
+const evPLack=x=>(x.g==='D'&&x.gn.trim().length<10)||(!evPno(x)&&evOth(x)&&x.gn.trim().length<3)?'gn':!evPno(x)&&!x.w?'w':!evPno(x)&&x.w==='none'&&!x.y?'y':!x.p&&x.s.trim().length<10?'s':'';
 function evPayRowHtml(r){
   const x=evPc(r),p=evPay(r),ro=EV.rewards.status==='paid',lk=EV.pd[r.id]?evPLack(x):'',off=!x.p||evPno(x),ed=x.g!==r.g0||x.w!==(r.w0||''),id=jsa(r.id),n=v=>v===null?'—':fmtNum(v),dis=ro?'disabled':'';
   const sel=(k,o,v,l,c='')=>`<select class="pi ${c}" ${dis} data-k="${k}" aria-label="${l} — ${esc(r.name)}" onchange="evPset(${id},'${k}',this.value)">${v?'':'<option value="" selected disabled>اختر</option>'}${Object.entries(o).map(([a,b])=>`<option value="${a}" ${a===v?'selected':''}>${b}</option>`).join('')}</select>`;
@@ -34014,7 +34015,7 @@ function evPayRowHtml(r){
   return `<tr id="evp_${r.id}" class="${off?'off':ed?'ed':''}"><td data-l="يُصرف؟">${evPno(x)?'—':`<input type="checkbox" style="width:22px;height:22px" ${dis} aria-label="يُصرف لـ${esc(r.name)}" ${x.p?'checked':''} onchange="evPset(${id},'p',this.checked)">`}</td>
     <td><strong>${esc(r.name)}</strong>${evJob(r.job)?`<div style="color:#0D55A3;font-weight:600;font-size:13px">${esc(evJob(r.job))}</div>`:''}<div class="subtle">${esc([r.code||'بدون كود',EV_K[r.cat],r.home].join(' · '))}</div></td>
     <td data-l="التقييم">${r.grade==='X'?`ليس على رأس العمل<div class="subtle">${esc(r.ans?.n||'')}</div>`:sel('g',{...EV_G,D:'د مستبعد'},x.g,'التقييم','v'+x.g)}${x.g!==r.g0?`<div style="color:#A14A00;font-size:12px">الأصلي: ${EV_GX[r.g0]}</div>`:''}</td>
-    <td data-l="الموقف من الأبحاث">${r.grade==='X'?'—':x.g==='D'?txt('gn',x.gn,'سبب الاستبعاد من التقييم *',lk==='gn'?'req':''):sel('w',EV_W,x.w,'الموقف من الأبحاث',lk==='w'?'req':'')+(x.w==='none'?`<div style="margin-top:4px">${sel('y',EV_Y,x.y,'سبب عدم الاشتراك',lk==='y'?'req':'')}</div>`:'')}${x.w!==(r.w0||'')&&r.w0?`<div style="color:#A14A00;font-size:12px">الأصلي: ${EV_W[r.w0]}</div>`:''}${seats&&!off?`<div class="subtle" style="font-size:12px">مسكّن: ${seats}</div>`:''}</td>
+    <td data-l="الموقف من الأبحاث">${r.grade==='X'?'—':x.g==='D'?txt('gn',x.gn,'سبب الاستبعاد من التقييم *',lk==='gn'?'req':''):sel('w',EV_W,x.w,'الموقف من الأبحاث',lk==='w'?'req':'')+(x.w==='none'?`<div style="margin-top:4px">${sel('y',EV_Y,x.y,'سبب عدم الاشتراك',lk==='y'?'req':'')}${evOth(x)?`<div style="margin-top:4px">${txt('gn',x.gn,'اكتب السبب *',lk==='gn'?'req':'')}</div>`:''}</div>`:'')}${x.w!==(r.w0||'')&&r.w0?`<div style="color:#A14A00;font-size:12px">الأصلي: ${EV_W[r.w0]}</div>`:''}${seats&&!off?`<div class="subtle" style="font-size:12px">مسكّن: ${seats}</div>`:''}</td>
     <td class="nums" data-l="المعامل">${off?'—':p.k===null?'<span style="color:#A14A00">ناقص</span>':p.k}</td><td class="nums" data-l="الأساسي" data-c="b">${n(p.b)}</td>
     <td data-l="الإضافي (ج.م)"><input class="pi pe nums" inputmode="numeric" data-k="e" ${off||ro?'disabled':''} aria-label="إضافي ${esc(r.name)}" placeholder="0" value="${x.e||''}" oninput="evPtyp(${id},'e',this.value)" onchange="evPsave(${id})" onkeydown="if(event.key==='Enter'){const a=[...document.querySelectorAll('#evPayT .pe:not(:disabled)')];a[a.indexOf(this)+1]?.focus()}"></td>
     <td class="nums" data-l="الإجمالي"><strong data-c="all">${n(p.all)}</strong></td>
@@ -34034,7 +34035,7 @@ function evPtyp(id,k,v){
   const e=document.getElementById('evp_'+id),p=evPay(r); if(e) e.querySelector('[data-c=all]').textContent=p.all===null?'—':fmtNum(p.all); evTiles();
 }
 function evPset(id,k,v){
-  const r=evPr(id),x={...evPc(r),[k]:v}; if(k==='g'&&v==='D') x.e=0; if(k==='g'&&v!=='D'&&!x.w) x.w=r.w0||(r.seats?.length?'research':''); if(k==='g'&&v==='D') x.p=true;
+  const r=evPr(id),x={...evPc(r),[k]:v}; if(k==='g'&&v==='D') x.e=0; if(k==='g'&&v!=='D'&&!x.w) x.w=r.w0||(r.seats?.length?'research':''); if(k==='g'&&v==='D') x.p=true; { const o=evPc(r),m=z=>z.g==='D'?'D':evOth(z)?'o':''; if(m(x)!==m(o)) x.gn=''; }
   EV.pd[id]=x; evPdraw(id); const l=evPLack(x); if(l) document.querySelector(`#evp_${id} [data-k="${l}"]`)?.focus(); evPsave(id);
 }
 /* one save at a time per person; what was typed meanwhile is saved right after */
@@ -34043,11 +34044,11 @@ async function evPsave(id){
   if(same(x,evPs(r))){ delete EV.pd[id]; return evPmark(id); } if(evPLack(x)) return evPmark(id);
   EV.ps.add(id); evPmark(id); const z=evPn(x),C=EV.cycleId; let ok=false;
   try{ await callRPC('eval_pay_row_v45',{p_cycle:C,p_row:id,p_grade:z.g,p_work:z.w||null,p_why:z.y||null,p_gnote:z.gn||null,p_extra:z.e,p_pay:z.p,p_skip:z.s||null,p_note:z.t||null}); ok=true;
-    if(z.g!=='X'){ r.grade=z.g; r.work=z.w||null; r.ans=z.g==='D'?{n:z.gn}:z.y?{y:z.y}:{}; } r.extra=z.e; r.pay=z.p; r.skip=z.s; r.note=z.t; if(EV.pd[id]&&same(EV.pd[id],x)) delete EV.pd[id];
+    if(z.g!=='X'){ r.grade=z.g; r.work=z.w||null; r.ans=z.g==='D'?{n:z.gn}:z.y?{y:z.y,...(z.gn?{n:z.gn}:{})}:{}; } r.extra=z.e; r.pay=z.p; r.skip=z.s; r.note=z.t; if(EV.pd[id]&&same(EV.pd[id],x)) delete EV.pd[id];
   }catch(e){ showToast(`${r.name}: ${e.message}`,'danger'); } finally{ EV.ps.delete(id); }
   if(EV.cycleId!==C||!EV.rewards) return; evPmark(id); if(ok&&EV.pd[id]) evPsave(id);
 }
-const evPn=x=>({g:x.g,w:evPno(x)?'':x.w,y:!evPno(x)&&x.w==='none'?x.y:'',gn:x.g==='D'?x.gn.trim():'',e:evPno(x)?0:x.e,p:x.p,s:x.p?'':x.s.trim(),t:x.t.trim()});
+const evPn=x=>({g:x.g,w:evPno(x)?'':x.w,y:!evPno(x)&&x.w==='none'?x.y:'',gn:x.g==='D'||(!evPno(x)&&evOth(x))?x.gn.trim():'',e:evPno(x)?0:x.e,p:x.p,s:x.p?'':x.s.trim(),t:x.t.trim()});
 function evPmark(id){
   const tr=document.getElementById('evp_'+id),r=evPr(id); if(!tr||!r) return evTiles(); if(!tr.contains(document.activeElement)) return evPdraw(id);
   tr.querySelector('[data-c=st]').innerHTML=evPst(r); if(!EV.pd[id]){ tr.querySelectorAll('.req').forEach(x=>x.classList.remove('req')); tr.querySelector('[data-c=un]')?.remove(); } evTiles();   // keep the cursor where the person is typing
@@ -34098,7 +34099,7 @@ function evDocsPaint(){
 }
 function evIssue(){ if(!confirm('إصدار الكشوف برقم رسمي لكل فئة؟')) return; evDo(()=>callRPC('gd_issue_batch',{p_batch_id:EV.rewards.batch}),n=>`✅ صدر ${n} كشف`); }
 function evExport(){
-  if(!evReady()) return; const d=EV.rewards,rows=[...d.rows].sort(evCodeSort).map((r,i)=>{ const p=evPay(r); return {'م':i+1,'الاسم':r.name,'الوظيفة':evJob(r.job),'المحافظة':r.gov||'','الإدارة المركزية / القطاع':evCen(r).name,'الإدارة العامة':evGm(r)?.name||'','الإدارة التابع لها':r.home,'الرقم الكودي':r.code||'','الرقم القومي':r.nid||'','الفئة':EV_K[r.cat],'التقييم':EV_GX[r.grade],'التقييم الأصلي':r.grade!==r.g0?EV_GX[r.g0]:'','الموقف من الأبحاث':EV_W[r.work]||'','المعامل':p.k??'','الأساسي':p.b??'','الإضافي':p.e,'الإجمالي':p.all??'','سبب عدم الصرف':r.pay===false?r.skip:evNo(r)?EV_GX[r.grade]:'','ملاحظات':r.note||''}; });
+  if(!evReady()) return; const d=EV.rewards,rows=[...d.rows].sort(evCodeSort).map((r,i)=>{ const p=evPay(r); return {'م':i+1,'الاسم':r.name,'الوظيفة':evJob(r.job),'المحافظة':r.gov||'','الإدارة المركزية / القطاع':evCen(r).name,'الإدارة العامة':evGm(r)?.name||'','الإدارة التابع لها':r.home,'الرقم الكودي':r.code||'','الرقم القومي':r.nid||'','الفئة':EV_K[r.cat],'التقييم':EV_GX[r.grade],'التقييم الأصلي':r.grade!==r.g0?EV_GX[r.g0]:'','الموقف من الأبحاث':EV_W[r.work]||'','سبب عدم الاشتراك':r.ans?.y==='other'?`أخرى: ${r.ans.n||''}`:EV_Y[r.ans?.y]||'','المعامل':p.k??'','الأساسي':p.b??'','الإضافي':p.e,'الإجمالي':p.all??'','سبب عدم الصرف':r.pay===false?r.skip:evNo(r)?EV_GX[r.grade]:'','ملاحظات':r.note||''}; });
   rows.push({'م':'','الاسم':'الإجمالي','الأساسي':evSum(d.rows,'b'),'الإضافي':evSum(d.rows,'e'),'الإجمالي':evSum(d.rows,'all')});
   const off=evOffices().map(o=>{ const L=d.rows.filter(r=>r.home_id===o.id); return {'الإدارة':o.name,'العدد':L.length,'يُصرف لهم':L.filter(r=>evPay(r).all>0).length,'الأساسي':evSum(L,'b'),'الإضافي':evSum(L,'e'),'الإجمالي':evSum(L,'all')}; });
   exportToExcel([{name:'التوزيع',rows},{name:'ملخص الإدارات',rows:off},{name:'الملخص',rows:[{'البند':'المبلغ الكلي','القيمة':Number(d.budget||0)},{'البند':'الإضافي المخصص','القيمة':Number(d.reserve||0)},{'البند':'المبلغ الأساسي','القيمة':Number(d.base||0)},{'البند':'الموزع بالمعامل','القيمة':evSum(d.rows,'b')},{'البند':'الإضافي المستخدم','القيمة':evSum(d.rows,'e')},{'البند':'المتبقي (السالب زيادة)','القيمة':Number(d.budget||0)-evSum(d.rows,'all')}]}],`مكافآت_${evCycle().title.replace(/[\\/:*?"<>|]/g,' ')}.xlsx`);
