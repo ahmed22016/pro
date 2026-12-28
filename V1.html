@@ -33623,7 +33623,7 @@ async function evPaint(){
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         ${h.cycles.length?`<select class="filter-select" aria-label="دورة التقييم" onchange="evPickCycle(this.value)">${h.cycles.map(x=>`<option value="${esc(x.id)}" ${x.id===EV.cycleId?'selected':''}>${esc(x.title)}</option>`).join('')}</select>`:'<strong>لا توجد دورات تقييم بعد</strong>'}
-        ${c?`<span class="badge ${EV_S[c.status][1]}">${EV_S[c.status][0]}</span><span class="subtle">${c.cats.map(k=>EV_K[k]).join('، ')}</span>`:''}
+        ${c?`<span class="badge ${EV_S[c.status][1]}">${EV_S[c.status][0]}</span><span class="subtle">${c.cats.map(k=>EV_K[k]).join('، ')}</span>${c.status==='approved'&&money||c.status==='paid'&&h.admin?'<button class="btn btn-outline btn-sm" onclick="evReopen()">🔓 فتح للتعديل</button>':''}`:''}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">${tabs.map(([k,l])=>`<button class="btn btn-sm ${EV.view===k?'btn-primary':'btn-outline'}" onclick="evView('${k}')">${l}</button>`).join('')}</div>
     </div>
@@ -33837,7 +33837,7 @@ async function evLog(id,name){
 async function evScope(){
   const box=document.getElementById('evBody'),c=evCycle(); box.innerHTML='<div class="empty-rich"><span class="spinner"></span></div>';
   if(!EV.cand) EV.cand=await callRPC('eval_candidates_v33',{}); if(!document.getElementById('evBody')) return;
-  const draft=!c||c.status==='draft'; EV.x={cats:new Set(c?.cats||[]),ex:new Set(c?.excluded||[])};
+  const draft=!c||c.status==='draft'; EV.x={cats:new Set(c?.cats||[]),ex:new Set(c?.excluded||[])}; EV.cf={c:'',g:'',o:'',st:''};
   const n=k=>EV.cand.filter(p=>p.cat===k).length;
   box.innerHTML=`<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3>${c?'مين هيتقيّم في الدورة':'دورة تقييم جديدة'}</h3>${c?'<button class="btn btn-outline btn-sm" onclick="EV.cycleId=null;evPaint()">+ دورة جديدة</button>':''}</div>
     <div class="field" style="max-width:420px"><label for="evT">اسم الدورة *</label><input id="evT" class="input" value="${esc(c?.title||'')}" ${draft?'':'disabled'}></div>
@@ -33849,15 +33849,25 @@ async function evScope(){
 }
 function evCat(el){ el.checked?EV.x.cats.add(el.value):EV.x.cats.delete(el.value); EV.page=0; evCandPaint(); }
 const evCandList=()=>EV.cand.filter(p=>EV.x.cats.has(p.cat));
+const evUp=(p,l)=>(p.path||[]).find(x=>x.level===l)||null, evCandCen=p=>evUp(p,2)||(p.path||[])[0]||null;
+const evCandShown=()=>{ const f=EV.cf,q=EV.f.q.trim(); return evCandList().filter(p=>(!f.c||evCandCen(p)?.id===f.c)&&(!f.g||evUp(p,3)?.id===f.g)&&(!f.o||p.home_id===f.o)&&(!f.st||(f.st==='in')===!EV.x.ex.has(p.id))&&(!q||p.name.includes(q)||String(p.unit||'').includes(q)||String(p.code||'').includes(q))); };
+function evCandAll(on){ for(const p of evCandShown()) on?EV.x.ex.delete(p.id):EV.x.ex.add(p.id); evCandPaint(); }
+function evCandOnly(){ const F=evCandShown(),s=new Set(F.map(p=>p.id)); if(!confirm(`الدورة هتبقى للـ${F.length} المعروضين بس، والباقي هيتشال من التعليم. تأكيد؟`)) return; for(const p of evCandList()) s.has(p.id)?EV.x.ex.delete(p.id):EV.x.ex.add(p.id); evCandPaint(); }
 function evCandPaint(){
-  const L=evCandList(),q=EV.f.q.trim(),F=L.filter(p=>!q||p.name.includes(q)||String(p.unit||'').includes(q)||String(p.code||'').includes(q)),inn=L.filter(p=>!EV.x.ex.has(p.id)),pages=Math.max(1,Math.ceil(F.length/EV_PAGE)); EV.page=Math.min(EV.page,pages-1);
+  const L=evCandList(),F=evCandShown(),f=EV.cf,inn=L.filter(p=>!EV.x.ex.has(p.id)),on=F.filter(p=>!EV.x.ex.has(p.id)).length,pages=Math.max(1,Math.ceil(F.length/EV_PAGE)); EV.page=Math.min(EV.page,pages-1);
   const box=document.getElementById('evCand'); if(!box) return;
   if(!L.length){ box.innerHTML='<div class="empty-rich"><h3>اختر فئة واحدة على الأقل</h3></div>'; return; }
-  const had=document.activeElement?.id==='evCQ';
-  box.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:10px">${evKp('هيتقيّموا',inn.length)}${evKp('من الأقاليم',inn.filter(p=>p.pot==='regions').length)}${evKp('من القطاع والإدارات المركزية',inn.filter(p=>p.pot==='sector').length)}${evKp('مسكّنون في مشروعات',inn.filter(p=>p.seats.length).length)}${evKp('مستبعدون',L.length-inn.length)}</div>
-    <input id="evCQ" class="input" style="max-width:280px;margin-bottom:10px" placeholder="بحث بالاسم أو المكتب" value="${esc(EV.f.q)}" oninput="EV.f.q=this.value;EV.page=0;evCandPaint()">
-    <div class="table-wrap"><table><thead><tr><th>يتقيّم</th><th>الموظف</th><th>الفئة</th><th>المكتب / الإدارة</th><th>التسكين على المنصة</th></tr></thead><tbody>${F.slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE).map(p=>`<tr><td><input type="checkbox" aria-label="تقييم ${esc(p.name)}" ${EV.x.ex.has(p.id)?'':'checked'} onchange="this.checked?EV.x.ex.delete(${jsa(p.id)}):EV.x.ex.add(${jsa(p.id)});evCandPaint()"></td><td><strong>${esc(p.name)}</strong><div class="subtle">${esc(evJob(p.job))}</div></td><td>${EV_K[p.cat]}</td><td>${p.unit?esc(p.unit):'<span class="badge badge-amber">محتاج تحديد المكتب</span>'}</td><td style="font-size:12px">${evSeats(p.seats)}</td></tr>`).join('')}</tbody></table></div>${evPager(pages,'evCandPaint')}`;
-  if(had){ const i=document.getElementById('evCQ'); i.focus(); i.setSelectionRange(i.value.length,i.value.length); }
+  const foc=document.activeElement?.id,u=A=>[...new Map(A.filter(Boolean).map(x=>[x.id,x.name])).entries()],inC=L.filter(p=>!f.c||evCandCen(p)?.id===f.c),inG=inC.filter(p=>!f.g||evUp(p,3)?.id===f.g);
+  const s=(k,l,all,O,x='')=>`<div class="field" style="margin:0"><label for="evC_${k}">${l}</label><select id="evC_${k}" class="input" onchange="EV.cf.${k}=this.value;${x}EV.page=0;evCandPaint()"><option value="">${all}</option>${O.map(([a,b])=>`<option value="${esc(a)}" ${f[k]===a?'selected':''}>${esc(b)}</option>`).join('')}</select></div>`;
+  box.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px">${evKp('هيتقيّموا',inn.length)}${evKp('من الأقاليم',inn.filter(p=>p.pot==='regions').length)}${evKp('من القطاع والإدارات المركزية',inn.filter(p=>p.pot==='sector').length)}${evKp('مسكّنون في مشروعات',inn.filter(p=>p.seats.length).length)}${evKp('مستبعدون',L.length-inn.length)}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin-bottom:10px">
+      ${s('c','الإدارة المركزية / القطاع','الكل',u(L.map(evCandCen)),"EV.cf.g=EV.cf.o='';")}${s('g','الإدارة العامة','كل الإدارات العامة',u(inC.map(p=>evUp(p,3))),"EV.cf.o='';")}${s('o','المكتب / الإدارة','كل المكاتب والإدارات',u(inG.map(p=>p.home_id?{id:p.home_id,name:p.unit}:null)))}${s('st','الحالة','الكل',[['in','هيتقيّموا'],['out','مستبعدون']])}
+      <div class="field" style="margin:0"><label for="evCQ">بحث بالاسم أو الكود</label><input id="evCQ" class="input" value="${esc(EV.f.q)}" oninput="EV.f.q=this.value;EV.page=0;evCandPaint()"></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><strong id="evCN">المعروض ${F.length} · متعلّم منهم ${on}</strong>
+      <button class="btn btn-outline btn-sm" ${on<F.length?'':'disabled'} onclick="evCandAll(true)">☑ تعليم المعروض</button><button class="btn btn-outline btn-sm" ${on?'':'disabled'} onclick="evCandAll(false)">☐ إزالة التعليم من المعروض</button>${F.length&&F.length<L.length?'<button class="btn btn-outline btn-sm" onclick="evCandOnly()">🎯 المعروض فقط</button>':''}</div>
+    ${F.length?`<div class="table-wrap"><table><thead><tr><th><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="evCA" style="width:18px;height:18px;min-height:0;flex:none" aria-label="تعليم أو إزالة كل المعروض" ${on===F.length?'checked':''} onchange="evCandAll(this.checked)">يتقيّم</label></th><th>الموظف</th><th>الفئة</th><th>المكتب / الإدارة</th><th>التسكين على المنصة</th></tr></thead><tbody>${F.slice(EV.page*EV_PAGE,(EV.page+1)*EV_PAGE).map(p=>`<tr><td><input type="checkbox" aria-label="تقييم ${esc(p.name)}" ${EV.x.ex.has(p.id)?'':'checked'} onchange="this.checked?EV.x.ex.delete(${jsa(p.id)}):EV.x.ex.add(${jsa(p.id)});evCandPaint()"></td><td><strong>${esc(p.name)}</strong><div class="subtle">${esc([p.code,evJob(p.job)].filter(Boolean).join(' · '))}</div></td><td>${EV_K[p.cat]}</td><td>${p.unit?`${esc(p.unit)}<div class="subtle">${esc((p.path||[]).filter(x=>x.id!==p.home_id&&x.level>1).map(x=>x.name).join(' ← '))}</div>`:'<span class="badge badge-amber">محتاج تحديد المكتب</span>'}</td><td style="font-size:12px">${evSeats(p.seats)}</td></tr>`).join('')}</tbody></table></div>${evPager(pages,'evCandPaint')}`:'<div class="empty-rich"><h3>لا يوجد موظفون بهذه الفلاتر</h3></div>'}`;
+  const h=document.getElementById('evCA'); if(h) h.indeterminate=on>0&&on<F.length;
+  if(foc&&box.querySelector('#'+CSS.escape(foc))){ const i=document.getElementById(foc); i.focus(); if(foc==='evCQ') i.setSelectionRange(i.value.length,i.value.length); }
 }
 const evPager=(pages,fn)=>pages>1?`<div style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px"><button class="btn btn-outline btn-sm" ${EV.page?'':'disabled'} onclick="EV.page--;${fn}()">السابق</button><span class="nums">${EV.page+1} / ${pages}</span><button class="btn btn-outline btn-sm" ${EV.page<pages-1?'':'disabled'} onclick="EV.page++;${fn}()">التالي</button></div>`:'';
 async function evScopeSave(){ const ids=new Set(evCandList().map(p=>p.id)); EV.cycleId=await callRPC('eval_save_cycle_v33',{p_id:EV.cycleId,p_title:document.getElementById('evT').value.trim(),p_cats:[...EV.x.cats],p_excluded:[...EV.x.ex].filter(x=>ids.has(x))}); }
@@ -33911,8 +33921,9 @@ async function evRewards(){
       <details style="margin-top:12px" ${d.budget?'':'open'}><summary style="cursor:pointer"><strong>جدول المعاملات لكل فئة</strong></summary>${d.cats.map(k=>`<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>${EV_K[k]}</th>${Object.values(EV_W).map(l=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${Object.entries(EV_G).map(([g,l])=>`<tr><td><strong>${l}</strong></td>${Object.entries(EV_W).map(([w,wl])=>`<td><input class="input nums" style="max-width:100px" inputmode="decimal" id="evX_${k}_${g}_${w}" aria-label="معامل ${EV_K[k]} ${l} ${wl}" value="${esc(EV.m.k[k][g+w])}" ${ro} oninput="EV.m.k.${k}.${g+w}=this.value;evLive()"> <span class="subtle nums">${cnt[k+g+w]||0} فرد</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('')}
         ${ro||d.cats.length<2?'':`<button class="btn btn-outline btn-sm" style="margin-top:8px" onclick="evCopyCoef()">نسخ معاملات «${EV_K[d.cats[0]]}» لباقي الفئات</button>`}</details></div>
     <div class="card"><h3>3. بيانات الكشف</h3><div style="${grid}">${inp('evTi','اسم المكافأة (يظهر أعلى الكشف) *','t','maxlength="150"','')}${inp('evNo','رقم القرار','no','maxlength="50"','')}${inp('evDt','تاريخ القرار','dt','type="date"','')}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center">${ro?`<strong>الكشف معتمد ومقفول.</strong>${EV.home.admin&&d.batch?`<button class="btn btn-primary btn-sm" onclick="gbOpenBatch(${jsa(d.batch)})">🧾 فتح الكشوف في الصرف العام</button>`:'<span class="subtle">إصدار الكشوف وتسجيل الصرف من «دفعات الصرف العام».</span>'}`:`<button class="btn btn-primary btn-sm" onclick="evSaveMoney()">💾 حفظ الأرقام</button>${EV.home.head?'<button class="btn btn-amber btn-sm" onclick="evApproveRewards()">✅ اعتماد الكشف</button><button class="btn btn-outline btn-sm" onclick="evReopen()">↩ إعادة فتح التقييم</button>':'<span class="subtle">بعد ما تخلص، رئيس القطاع أو نائبه هو اللي بيعتمد الكشف.</span>'}`}
-        <button class="btn btn-outline btn-sm" onclick="evPreview()">🖨 معاينة الكشوف</button><button class="btn btn-outline btn-sm" onclick="evExport()">⬇ إكسل</button><span id="evDirty" class="badge badge-amber" style="display:none">أرقام لسه ما اتحفظتش</span></div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center">${ro?`<strong>الكشف معتمد ومقفول.</strong>`:`<button class="btn btn-primary btn-sm" onclick="evSaveMoney()">💾 حفظ الأرقام</button>${EV.home.head?'<button class="btn btn-amber btn-sm" onclick="evApproveRewards()">✅ اعتماد الكشف</button>':'<span class="subtle">بعد ما تخلص، رئيس القطاع أو نائبه هو اللي بيعتمد الكشف.</span>'}`}
+        <button class="btn btn-outline btn-sm" onclick="evExport()">⬇ إكسل التوزيع بالتفصيل</button><span id="evDirty" class="badge badge-amber" style="display:none">أرقام لسه ما اتحفظتش</span></div></div>
+    <div class="card" id="evDocs"></div>
     <div id="evPots" aria-live="polite"></div>
     <div class="card"><h3>4. التوزيع مكتب مكتب</h3><div id="evPF"></div><div id="evPSub" style="font-weight:700;margin:10px 0"></div><div id="evPayT"></div></div>`;
   evFilters(); evLive();
@@ -33944,7 +33955,7 @@ function evTiles(){
   pa.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0">${one('d','التوزيع بالمعامل',B===null||X===null?null:B-X,b)}${one('x','الإضافي والاستثنائي',X,e)}${one('t','الإجمالي الكلي',B,b+e)}
     <div class="card" style="margin:0"><div class="subtle">الأفراد</div><div class="nums" style="font-size:20px;font-weight:700">${R.filter(r=>evPay(r).all>0).length} يُصرف لهم</div><div class="subtle">بدون مكافأة ${R.filter(r=>evPay(r).all===0).length} · مكاتب خلصت ${(EV.rewards.done||[]).length} من ${evOffices().length}</div>${miss?`<div style="color:#8A5A00">⚠ ${miss} فرد من غير معامل أو مبلغ أساسي</div>`:''}</div></div>`;
   const L=evPayRows(),s=document.getElementById('evPSub'); s.textContent=`المعروض: ${L.length} فرد · أساسي ${fmtNum(evSum(L,'b'))} · إضافي ${fmtNum(evSum(L,'e'))} · الإجمالي ${fmtNum(evSum(L,'all'))} ج.م`;
-  document.getElementById('evDirty').style.display=evDirty()?'':'none';
+  document.getElementById('evDirty').style.display=evDirty()?'':'none'; evDocsPaint();
 }
 function evLive(){
   const g=evSuggest(),ds=document.getElementById('evDs'); if(!ds) return; ds.textContent=Number.isFinite(g.has)?`${fmtNum(g.has)} ج.م`:'—'; ds.style.color=g.has<0?'#B42318':'';
@@ -34029,14 +34040,37 @@ async function evSheetsXlsx(m,S,file){
   XLSX.writeFile(wb,file.replace(/[\\/:*?"<>|]/g,'_')); showToast('✅ تم تجهيز الملف','success');
 }
 const evDraftSheets=()=>EV.rewards.cats.map(k=>({k,L:EV.rewards.rows.filter(r=>r.cat===k&&evPay(r).all>0).map(r=>({name:r.name,gov:r.gov,dept:r.home,code:r.code,nid:r.nid,amt:evPay(r).all})).sort(evCodeSort)})).filter(s=>s.L.length);
-function evPreview(){ const S=evDraftSheets(); if(!S.length) return showToast('لا يوجد مستحقون بعد','danger'); evPrintSheets({title:EV.m.t,no:EV.m.no,dt:EV.m.dt,draft:EV.rewards.status!=='paid'},S); }
+/* draft until the head approves; then the numbers and names of the issued sheets */
+function evDocMeta(){ const d=EV.rewards,x=d.doc; return {title:EV.m.t,no:EV.m.no,dt:EV.m.dt,by:x?.by,ap:x?.ap,draft:!x||!['issued','paid'].includes(x.status)}; }
+const evDocSheets=k=>evDraftSheets().filter(s=>!k||s.k===k).map(s=>{ const z=(EV.rewards.doc?.sheets||[]).find(y=>y.k===s.k); return {...s,doc:z?.doc,at:z?.at,pay:z?.pay}; });
+function evDocPrint(k){ const S=evDocSheets(k); if(!S.length) return showToast('لا يوجد مستحقون بعد','danger'); evPrintSheets(evDocMeta(),S); }
+function evDocXlsx(k){ const S=evDocSheets(k),m=evDocMeta(); if(!S.length) return showToast('لا يوجد مستحقون بعد','danger'); evSheetsXlsx(m,S,`${m.draft?'مسودة_':''}${k&&S[0].doc||EV.m.t}${k&&!S[0].doc?'_'+evShName(k):''}.xlsx`); }
+function evDocsPaint(){
+  const box=document.getElementById('evDocs'); if(!box) return; const S=evDocSheets(),x=EV.rewards.doc,st=x?.status;
+  const step=!x?'مسودة للمراجعة: الكشوف بتبقى رسمية بعد اعتماد رئيس القطاع أو نائبه ثم الإصدار.':st==='approved'?'معتمد من رئيس القطاع، وناقص إصدار الكشوف برقم رسمي.':'الكشوف صادرة برقم رسمي، وجاهزة للطباعة.';
+  box.innerHTML=`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><h3 style="margin:0">🧾 كشوف المكافأة: طباعة وإكسل</h3><div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${st==='approved'&&EV.home.admin?'<button class="btn btn-primary btn-sm" onclick="evIssue()">🧾 إصدار الكشوف</button>':''}${S.length?'<button class="btn btn-outline btn-sm" onclick="evDocPrint()">🖨 طباعة الكل</button><button class="btn btn-outline btn-sm" onclick="evDocXlsx()">⬇ إكسل الكل</button>':''}${x&&EV.home.admin?`<button class="btn btn-outline btn-sm" onclick="gbOpenBatch(${jsa(EV.rewards.batch)})">تسجيل الصرف</button>`:''}</div></div>
+    <p class="sub" style="margin:6px 0 10px">${step}</p>${S.length?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px">${S.map(s=>`<div style="border:1px solid var(--border);border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${esc(evShName(s.k))}</strong><span class="badge ${s.pay==='paid'?'badge-success':s.doc?'badge-navy':'badge-amber'}">${s.pay==='paid'?'مصروف':s.doc?'صادر':x?'معتمد':'مسودة'}</span></div>
+      <div class="nums subtle" style="margin:4px 0">${esc(s.doc||'')}</div><div>${s.L.length} فرد · <strong class="nums">${fmtNum(s.L.reduce((n,l)=>n+l.amt,0))} ج.م</strong></div><div style="display:flex;gap:6px;margin-top:8px"><button class="btn btn-outline btn-sm" onclick="evDocPrint('${s.k}')">🖨 طباعة</button><button class="btn btn-outline btn-sm" onclick="evDocXlsx('${s.k}')">⬇ إكسل</button></div></div>`).join('')}</div>`:'<div class="subtle">الكشوف هتظهر هنا بعد ما تكتب المبالغ والمعاملات.</div>'}`;
+}
+function evIssue(){ if(!confirm('إصدار الكشوف برقم رسمي لكل فئة؟')) return; evDo(()=>callRPC('gd_issue_batch',{p_batch_id:EV.rewards.batch}),n=>`✅ صدر ${n} كشف`); }
 function evExport(){
   if(!evReady()) return; const d=EV.rewards,rows=[...d.rows].sort(evCodeSort).map((r,i)=>{ const p=evPay(r); return {'م':i+1,'الاسم':r.name,'الوظيفة':evJob(r.job),'المحافظة':r.gov||'','الإدارة المركزية / القطاع':evCen(r).name,'الإدارة العامة':evGm(r)?.name||'','الإدارة التابع لها':r.home,'الرقم الكودي':r.code||'','الرقم القومي':r.nid||'','الفئة':EV_K[r.cat],'التقييم':EV_GX[r.grade],'التقييم الأصلي':r.grade!==r.g0?EV_GX[r.g0]:'','الموقف من الأبحاث':EV_W[r.work]||'','المعامل':p.k??'','الأساسي':p.b??'','الإضافي':p.e,'الإجمالي':p.all??'','سبب عدم الصرف':r.pay===false?r.skip:evNo(r)?EV_GX[r.grade]:'','ملاحظات':r.note||''}; });
   rows.push({'م':'','الاسم':'الإجمالي','الأساسي':evSum(d.rows,'b'),'الإضافي':evSum(d.rows,'e'),'الإجمالي':evSum(d.rows,'all')});
   const off=evOffices().map(o=>{ const L=d.rows.filter(r=>r.home_id===o.id); return {'الإدارة':o.name,'العدد':L.length,'يُصرف لهم':L.filter(r=>evPay(r).all>0).length,'الأساسي':evSum(L,'b'),'الإضافي':evSum(L,'e'),'الإجمالي':evSum(L,'all')}; });
   exportToExcel([{name:'التوزيع',rows},{name:'ملخص الإدارات',rows:off},{name:'الملخص',rows:[{'البند':'المبلغ الكلي','القيمة':Number(d.budget||0)},{'البند':'الإضافي المخصص','القيمة':Number(d.reserve||0)},{'البند':'المبلغ الأساسي','القيمة':Number(d.base||0)},{'البند':'الموزع بالمعامل','القيمة':evSum(d.rows,'b')},{'البند':'الإضافي المستخدم','القيمة':evSum(d.rows,'e')},{'البند':'المتبقي (السالب زيادة)','القيمة':Number(d.budget||0)-evSum(d.rows,'all')}]}],`مكافآت_${evCycle().title.replace(/[\\/:*?"<>|]/g,' ')}.xlsx`);
 }
-function evReopen(){ evReason('إعادة فتح التقييم','كل الموظفين هيرجعوا عند رئيس القطاع للتعديل. اللي تقييمه يتغير بيتلغي التعديل الفردي بتاعه.',t=>evDo(()=>callRPC('eval_reopen_v33',{p_cycle:EV.cycleId,p_reason:t}),'✅ تم إعادة الفتح')); }
+async function evReopen(){
+  const c=evCycle(); if(!c) return; if(EV.view==='rewards'&&evDirty()) return showToast('احفظ الأرقام الأول','danger');
+  if(c.status==='paid'){   // the approved amounts live in a general-payment batch: cancelling it gives them back for editing
+    let d; try{ d=await callRPC('eval_pay_sheet_v45',{p_cycle:c.id}); }catch(e){ return showToast(e.message,'danger'); }
+    if((d.doc?.sheets||[]).some(s=>s.pay==='paid')) return showToast('فيه كشف اتسجل صرفه. التصحيح بقيد عكسي من «دفعات الصرف العام»','danger');
+    return evReason('فتح المكافآت للتعديل',`الدفعة ${d.doc?.code||''} هتتلغي${(d.doc?.sheets||[]).length?'، والكشوف الصادرة منها هتبقى لاغية':''}، والمبالغ هترجع للتعديل وتحتاج اعتماد من جديد.`,t=>evDo(()=>callRPC('gd_cancel_batch',{p_batch_id:d.batch,p_reason:t}),'✅ المكافآت اتفتحت للتعديل'),'<p class="sub">لو عايز تعدّل التقييم نفسه، افتح المكافآت الأول وبعدها اضغط «فتح للتعديل» مرة تانية.</p>');
+  }
+  evReason('فتح التقييم للتعديل','الاعتماد النهائي هيتلغي، والتقييمات المتسجلة بتفضل زي ما هي لحد ما تتعدّل. السبب بيتسجل باسمك.',t=>{ const u=document.getElementById('evRo2').checked; return evDo(()=>callRPC('eval_reopen_v46',{p_cycle:c.id,p_reason:t,p_units:u}),n=>`✅ التقييم اتفتح لـ${n} موظف`); },
+    `<div class="field"><label>مين هيعدّل؟</label><label style="display:flex;gap:8px;padding:8px 0;cursor:pointer"><input type="radio" name="evRo" id="evRo1" checked style="width:18px;height:18px;min-height:0;flex:none"> تعديل مركزي: الموظفين عند رئاسة القطاع</label><label style="display:flex;gap:8px;padding:8px 0;cursor:pointer"><input type="radio" name="evRo" id="evRo2" style="width:18px;height:18px;min-height:0;flex:none"> المكاتب: كل موظف يرجع لمديره يعدّل ويقفل من جديد</label></div>
+    <p class="sub">الموظف اللي تقييمه يتغير بيتلغي مبلغه الإضافي.</p>`);
+}
 
 /* ---------- structure and managers (admin) ---------- */
 async function evSetup(){
