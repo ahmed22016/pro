@@ -2824,6 +2824,23 @@ function nidInfo(v){
   const [cy,cm,cd]=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo'}).format(new Date()).split('-').map(Number);
   return {birth:`${y}-${m[3]}-${m[4]}`,age:cy-y-((cm<mo||(cm===mo&&cd<d))?1:0)};
 }
+/* V56: ID card expiry. The card lives 7 years, so a date before 2010 or more than 7 years ahead is a typing mistake, not an expiry */
+const NIDX={expired:['منتهية','#B3261E'],soon:['قاربت على الانتهاء','#A14A00'],bad:['التاريخ مكتوب غلط','#7A3E9D'],none:['غير مسجل','#5B6470'],ok:['سارية','#4A5A6A']};
+let _nidx=null;
+function nidDays(){
+  const d=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo'}).format(new Date()); if(_nidx?.d===d) return _nidx;
+  const [y,m,x]=d.split('-').map(Number),last=new Date(Date.UTC(y,m+1,0)).getUTCDate(),s=new Date(Date.UTC(y,m,Math.min(x,last))).toISOString().slice(0,10);
+  return _nidx={d,soon:s,max:`${y+7}${d.slice(4)}`};
+}
+function nidExp(w){
+  const v=w?.national_id_expiry_date; if(!v) return {k:'none'}; const t=nidDays(),e=String(v).slice(0,10);
+  if(!/^\d{4}-\d\d-\d\d$/.test(e)||e<'2010'||e>t.max) return {k:'bad',e};
+  const n=Math.round((Date.parse(e)-Date.parse(t.d))/864e5); return {k:e<t.d?'expired':e<=t.soon?'soon':'ok',e,n};
+}
+function nidExpLine(w){
+  const x=nidExp(w),[l,c]=NIDX[x.k],D=`<bdi dir="ltr">${esc(String(x.e||'').split('-').reverse().join('/'))}</bdi>`;
+  return `<span style="color:${c};font-size:12px;white-space:nowrap${x.k==='ok'||x.k==='none'?'':';font-weight:700'}">${x.k==='none'?'البطاقة: التاريخ غير مسجل':x.k==='bad'?`⚠ تاريخ البطاقة غلط: ${D}`:x.k==='expired'?`⛔ البطاقة انتهت ${D}`:x.k==='soon'?`⏰ البطاقة تنتهي ${x.n===0?'النهارده':D}`:`البطاقة حتى ${D}`}</span>`;
+}
 const isRetired=w=>(nidInfo(w?.national_id)?.age??0)>=60;
 const workerTypeAr=w=>isRetired(w)?'بالمعاش':contractAr(w.contract_type);
 const workerTypeBadge=w=>isRetired(w)?'<span class="badge badge-danger">بالمعاش</span>':contractBadge(w.contract_type);
@@ -5502,6 +5519,8 @@ async function renderWorkers(){
       archived: all.filter(w => w.status === 'archived').length,
       rejected: all.filter(w => w.status === 'rejected').length
     };
+    const nidN={},nidA={};   // the filter counts everybody, the alert counts only the active
+    for(const w of all){ const k=nidExp(w).k; nidN[k]=(nidN[k]||0)+1; if(w.status==='active') nidA[k]=(nidA[k]||0)+1; }
 
     c.innerHTML = `
       <div class="flex-between" style="margin-bottom:16px;">
@@ -5538,6 +5557,8 @@ async function renderWorkers(){
         </div>
       ` : ''}
 
+      ${nidA.expired||nidA.soon?`<div class="wx" id="nidAlert" role="status"><strong>🪪 بطاقات الرقم القومي:</strong>${nidA.expired?`<span style="color:#B3261E"><b>${nidA.expired}</b> منتهية</span>`:''}${nidA.soon?`<span style="color:#A14A00"><b>${nidA.soon}</b> تنتهي خلال شهر</span>`:''}<button type="button" class="btn btn-outline btn-sm" style="margin-inline-start:auto" onclick="wfNidDue()">عرضهم</button></div>`:''}
+
       <div class="kpi-grid">
         <div class="kpi-card">
           <div class="num nums">${fmtNum(stats.total)}</div>
@@ -5558,71 +5579,59 @@ async function renderWorkers(){
       </div>
 
       <div class="card">
-        <div class="filter-bar">
-          <button class="filter-pill ${state.workerFilter==='all'?'active':''}" 
-                  onclick="setWorkerFilter('all')">
-            الكل <span class="count">(${stats.total})</span>
-          </button>
-          <button class="filter-pill ${state.workerFilter==='pending'?'active':''}" 
-                  onclick="setWorkerFilter('pending')">
-            بانتظار الموافقة <span class="count">(${stats.pending})</span>
-          </button>
-          <button class="filter-pill ${state.workerFilter==='active'?'active':''}" 
-                  onclick="setWorkerFilter('active')">
-            نشط <span class="count">(${stats.active})</span>
-          </button>
-          <button class="filter-pill ${state.workerFilter==='rejected'?'active':''}" 
-                  onclick="setWorkerFilter('rejected')">
-            مرفوض <span class="count">(${stats.rejected})</span>
-          </button>
-          <button class="filter-pill ${state.workerFilter==='inactive'?'active':''}" 
-                  onclick="setWorkerFilter('inactive')">
-            موقوف <span class="count">(${stats.inactive})</span>
-          </button>
-${isAdmin()?`          <button class="filter-pill ${state.workerFilter==='archived'?'active':''}" 
-                  onclick="setWorkerFilter('archived')">
-            مؤرشف <span class="count">(${stats.archived})</span>
-          </button>`:''}
-
-          <input type="text" class="filter-select" id="workerSearchInput"
-                 placeholder="🔍 بحث بالاسم/الرقم/الهاتف..." 
-                 value="${esc(state.workerSearch)}" 
-                 oninput="setWorkerSearch(this.value)" 
-                 style="flex:1;max-width:280px;">
-
-          <select class="filter-select" onchange="setWorkerGov(this.value)">
+        <style>
+          #content .wf{border:1px solid #dce6f1;border-radius:13px;background:#fff;padding:14px;margin-bottom:14px}
+          #content .wf-s{position:relative;margin-bottom:12px}
+          #content .wf-s>i{position:absolute;inset-inline-start:15px;top:50%;transform:translateY(-50%);font-style:normal;font-size:17px;pointer-events:none}
+          #content .wf-s #workerSearchInput{width:100%;height:50px;font-size:16px;padding:0 48px;border:2px solid #b9cde2;border-radius:12px;cursor:text;color:#102c4e}
+          #content .wf-s #workerSearchInput:focus{outline:none;border-color:#0b559d;box-shadow:0 0 0 3px #0b559d22}
+          #content .wf-s #workerSearchInput::placeholder{color:#5d7389;opacity:1}
+          #content .wf-s button{position:absolute;inset-inline-end:7px;top:7px;width:36px;height:36px;border:0;border-radius:9px;background:#e8eff6;color:#31516f;font-size:16px;cursor:pointer}
+          #content .wf-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px 12px;align-items:end}
+          #content .wf-g label{display:block;min-width:0;margin:0} #content .wf-g label>span{display:block;font-size:12px;font-weight:700;color:#31516f;margin-bottom:4px}
+          #content .wf-g select{margin:0;width:100%;min-width:0;height:40px;font-size:13.5px;padding:0 10px}
+          #content .wf-g select.on{border-color:#0b559d;background:#eaf3fc;font-weight:700}
+          #content .wx{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:#FFF6E8;border:1px solid #EBC27A;border-radius:10px;padding:11px 15px;margin-bottom:16px}
+        </style>
+        <div class="wf">
+          <div class="wf-s"><i aria-hidden="true">🔍</i>
+            <input type="text" id="workerSearchInput" aria-label="بحث في المشتغلين" autocomplete="off" placeholder="ابحث بالاسم أو الرقم القومي أو الموبايل أو اسم المستخدم" value="${esc(state.workerSearch)}" oninput="setWorkerSearch(this.value)">
+            <button type="button" id="wfX" aria-label="مسح البحث" onclick="wfClear()" ${state.workerSearch?'':'hidden'}>✕</button></div>
+          <div class="wf-g">
+          <label><span>الحالة</span><select class="filter-select" id="wfStatus" onchange="setWorkerFilter(this.value)">${[['all','الكل',stats.total],['pending','بانتظار الموافقة',stats.pending],['active','نشط',stats.active],['rejected','مرفوض',stats.rejected],['inactive','موقوف',stats.inactive],...(isAdmin()?[['archived','مؤرشف',stats.archived]]:[])].map(([k,l,n])=>`<option value="${k}" ${state.workerFilter===k?'selected':''}>${l} (${n})</option>`).join('')}</select></label>
+          <label><span>بطاقة الرقم القومي</span><select class="filter-select" id="wfNid" onchange="setWorkerNid(this.value)">${(N=>[['all','الكل'],['due','منتهية أو قاربت',(N.expired||0)+(N.soon||0)],['soon','قاربت على الانتهاء',N.soon||0],['expired','منتهية',N.expired||0],['bad','التاريخ مكتوب غلط',N.bad||0],['none','التاريخ غير مسجل',N.none||0]].map(([k,l,n])=>`<option value="${k}" ${(state.workerNidFilter||'all')===k?'selected':''}>${l}${n===undefined?'':` (${n})`}</option>`).join(''))(nidN)}</select></label>
+          <label><span>المحافظة</span><select class="filter-select" onchange="setWorkerGov(this.value)">
             <option value="all">كل المحافظات</option>
             ${workerVisibleGovs().map(g => `
               <option value="${g.id}" ${state.workerGovFilter==String(g.id)?'selected':''}>
                 ${esc(g.name)}
               </option>
             `).join('')}
-          </select>
-
-          <select class="filter-select" onchange="setWorkerProject(this.value)">
+          </select></label>
+          <label><span>المشروع</span><select class="filter-select" onchange="setWorkerProject(this.value)">
             <option value="all">كل المشاريع</option>
             ${_workersProjectsCache.map(p => `
               <option value="${p.id}" ${state.workerProjectFilter===p.id?'selected':''}>
                 ${esc(p.name)}
               </option>
             `).join('')}
-          </select>
-
-          <select class="filter-select" onchange="setWorkerType(this.value)">
+          </select></label>
+          <label><span>الارتباط بالعمل</span><select class="filter-select" onchange="setWorkerType(this.value)">
             <option value="all">كل الأنواع</option>
             <option value="internal" ${state.workerTypeFilter==='internal'?'selected':''}>موظف داخلي</option>
             <option value="outsourced" ${state.workerTypeFilter==='outsourced'?'selected':''}>استعانة</option>
             <option value="external" ${state.workerTypeFilter==='external'?'selected':''}>خارج الجهاز</option>
             ${extraContractOptionsV25(state.workerTypeFilter)}
             <option value="retired" ${state.workerTypeFilter==='retired'?'selected':''}>بالمعاش</option>
-          </select>
-
-          <select class="filter-select" onchange="setWorkerFieldFilter(this.value)">
-            <option value="all">العمل الميداني: الكل</option>
+          </select></label>
+          <label><span>العمل الميداني</span><select class="filter-select" onchange="setWorkerFieldFilter(this.value)">
+            <option value="all">الكل</option>
             <option value="ok" ${state.workerFieldFilter==='ok'?'selected':''}>متاح للعمل الميداني</option>
             <option value="blocked" ${state.workerFieldFilter==='blocked'?'selected':''}>⛔ غير متاح للعمل الميداني</option>
             <option value="nograde" ${state.workerFieldFilter==='nograde'?'selected':''}>داخلي بدون درجة مسجلة</option>
-          </select>
+          </select></label>
+          <button type="button" class="btn btn-outline" id="wfReset" style="height:42px;align-self:end;margin:0" onclick="wfReset()">مسح الفلاتر</button>
+          </div>
         </div>
 
         <div id="workersResultsArea"></div>
@@ -5669,14 +5678,13 @@ function renderWorkersResultsArea(){
       : !jobBlockReason(w));
   }
   if(state.workerSearch.trim()){
-    const tempS = state.workerSearch.trim();
-    filtered = filtered.filter(w =>
-      (w.full_name || '').includes(tempS)||
-      (w.national_id || '').includes(tempS) ||
-      (w.phone || '').includes(tempS) ||
-      (w.username || '').includes(tempS)
-    );
+    const ws=wfNorm(state.workerSearch).split(' ');   // every written word must match, in any order
+    filtered = filtered.filter(w => { const h=wfNorm(`${w.full_name||''} ${w.national_id||''} ${w.phone||''} ${w.username||''}`); return ws.every(x=>h.includes(x)); });
   }
+  const nf=state.workerNidFilter||'all';
+  if(nf!=='all') filtered=filtered.filter(w=>{ const k=nidExp(w).k; return nf==='due'?k==='expired'||k==='soon':k===nf; });
+  if(['due','soon','expired'].includes(nf)) filtered=[...filtered].sort((a,b)=>String(a.national_id_expiry_date).localeCompare(String(b.national_id_expiry_date)));
+  wfPaint();
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / WORKERS_PAGE_SIZE));
   if(state.workerPage > totalPages) state.workerPage = totalPages;
@@ -5720,7 +5728,7 @@ function renderWorkersResultsArea(){
                   ${w.username ? `<br><span class="subtle nums">(${esc(w.username)})</span>` : ''}
                   ${jobFieldBadge(w) ? `<br>${jobFieldBadge(w)}` : ''}
                 </td>
-                <td class="nums subtle">${esc(w.national_id)}${nidInfo(w.national_id)?`<br><span class="subtle">${fmtNum(nidInfo(w.national_id).age)} سنة</span>`:''}</td>
+                <td class="nums subtle">${esc(w.national_id)}${nidInfo(w.national_id)?`<br><span class="subtle">${fmtNum(nidInfo(w.national_id).age)} سنة</span>`:''}<br>${nidExpLine(w)}</td>
                 <td class="subtle">${esc(w.governorate_name || '—')}</td>
                 <td>${workerTypeBadge(w)}</td>
                 <td onclick="event.stopPropagation()">
@@ -5765,7 +5773,13 @@ function renderWorkersResultsArea(){
   `;
 }
 
-function setWorkerFilter(f){ state.workerFilter = f; state.workerPage = 1; renderWorkersResultsArea(); }
+function setWorkerFilter(f){ state.workerFilter = f; state.workerPage = 1; const e=document.getElementById('wfStatus'); if(e) e.value=f; renderWorkersResultsArea(); }
+const wfNorm=s=>String(s??'').toLowerCase().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();
+function setWorkerNid(v){ state.workerNidFilter=v; state.workerPage=1; const e=document.getElementById('wfNid'); if(e) e.value=v; renderWorkersResultsArea(); }
+function wfPaint(){ const x=document.getElementById('wfX'); if(x) x.hidden=!state.workerSearch; let on=!!state.workerSearch; document.querySelectorAll('.wf-g select').forEach(s=>{ const k=s.value!=='all'; s.classList.toggle('on',k); on=on||k; }); const b=document.getElementById('wfReset'); if(b) b.disabled=!on; }
+function wfClear(){ const e=document.getElementById('workerSearchInput'); e.value=''; state.workerSearch=''; state.workerPage=1; renderWorkersResultsArea(); e.focus(); }
+function wfReset(){ clearTimeout(window._wst); Object.assign(state,{workerFilter:'all',workerNidFilter:'all',workerGovFilter:'all',workerProjectFilter:'all',workerTypeFilter:'all',workerFieldFilter:'all',workerSearch:'',workerPage:1}); document.querySelectorAll('.wf-g select').forEach(s=>s.value='all'); const e=document.getElementById('workerSearchInput'); if(e) e.value=''; renderWorkersResultsArea(); }
+function wfNidDue(){ wfReset(); setWorkerFilter('active'); setWorkerNid('due'); document.querySelector('.wf')?.scrollIntoView({behavior:'smooth',block:'start'}); }
 function setWorkerSearch(s){
   state.workerSearch = s;
   state.workerPage = 1;
@@ -6027,6 +6041,7 @@ async function renderWorkerDetail(){
             <tr><td class="subtle">الرقم القومي</td><td class="nums">${esc(w.national_id)}</td></tr>
             <tr><td class="subtle">تاريخ الميلاد</td><td class="nums">${nidInfo(w.national_id)?fmtDate(nidInfo(w.national_id).birth):'—'}</td></tr>
             <tr><td class="subtle">السن</td><td>${nidInfo(w.national_id)?`${fmtNum(nidInfo(w.national_id).age)} سنة`:'—'}</td></tr>
+            <tr><td class="subtle">انتهاء البطاقة</td><td>${nidExpLine(w)}</td></tr>
             <tr><td class="subtle">الهاتف</td><td class="nums text-left">${esc(w.phone || '—')}</td></tr>
             <tr><td class="subtle">الهاتف البديل</td><td class="nums text-left">${esc(w.phone2 || '—')}</td></tr>
             <tr><td class="subtle">طبيعه الارتباط بالعمل</td><td>${workerTypeBadge(w)}${isRetired(w)?` <span class="subtle">كان: ${esc(contractAr(w.contract_type))}</span>`:''}</td></tr>
