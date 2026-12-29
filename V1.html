@@ -2358,7 +2358,7 @@ function v11CountChip(n){
 // V1.0: all six user roles receive scoped, informational notices.
 const v1Info={unread:0,items:[],loaded:false,error:'',profileId:null,showArchive:false,archived:[]};
 function v11CanNotify(){return !!profile;}
-function v1CanApproveNotif(){return !!profile&&(['admin','project_manager','region','office'].includes(profile.role)||pmFx('s_dual_ok')==='allow');}
+function v1CanApproveNotif(){return !!profile&&(['admin','project_manager','region','office'].includes(profile.role)||pmFx('s_dual_ok')==='allow'||pmHub());}
 async function v1LoadInfo(){
   const uid=profile?.id;
   if(!uid)return;
@@ -3128,7 +3128,7 @@ function isRegion(){ return profile?.role === 'region'; }
 function isGovernorate(){ return profile?.role === 'office'; }
 
 function canWriteOperational(){
-  return ['admin','project_manager','region','office'].includes(profile?.role);
+  return ['s_new','s_end'].some(k=>pmOk(k,['admin','project_manager','region','office'].includes(profile?.role),pmPj()));
 }
 
 function canApproveSeating(){
@@ -3163,16 +3163,19 @@ function visibleWorkerQuery(query){
   return isAdmin() ? query : query.neq('status','archived');
 }
 /* V59: what the owner allowed or stopped for this user on top of his role. The database decides again on every action */
-const pmFx=k=>window.pmMineV59?.[k];
+const pmFx=(k,p,g)=>{ const m=window.pmMineV59?.[k]; if(!m) return; if(typeof m==='string') return m;
+  if(m.p&&(p?!m.p.includes(String(p)):m.e==='deny')) return; if(m.g&&(g?!m.g.includes(Number(g)):m.e==='deny')) return; return m.e; };
+const pmOk=(k,nat,p,g)=>{ const f=pmFx(k,p,g); return f?f==='allow':!!nat; };
+const pmAdm=(k,p,g)=>pmOk(k,profile?.role==='admin',p,g), pmPj=()=>state.activeProjectId;
 function canViewWorkers(){ return ['admin','project_manager','region','office','committee','followup'].includes(profile?.role); }
-function canCreateWorker(){ return ['admin','region','office'].includes(profile?.role); }
-function canEditWorkerMaster(){ return ['admin','region','office'].includes(profile?.role); }
+function canCreateWorker(){ return pmOk('w_add',['admin','region','office'].includes(profile?.role)); }
+function canEditWorkerMaster(){ return pmOk('w_edit',['admin','region','office'].includes(profile?.role))||pmFx('w_job')==='allow'||pmFx('w_field')==='allow'; }
 function canManageWorkerInterview(){ return profile?.role === 'committee'; }
-function canTransferWorker(){ return ['admin','region','office'].includes(profile?.role); }
-function canQuickAssignWorker(){ return ['admin','region','office'].includes(profile?.role); }
-function canChangeWorkerStatus(){ return profile?.role === 'admin'; }
+function canTransferWorker(){ return pmOk('w_move',['admin','region','office'].includes(profile?.role)); }
+function canQuickAssignWorker(){ return pmOk('s_new',['admin','region','office'].includes(profile?.role)); }
+function canChangeWorkerStatus(){ return pmAdm('w_state'); }
 function canDeleteWorker(){ return profile?.role === 'admin'; }
-function canImportWorkers(){ return profile?.role === 'admin'; }
+function canImportWorkers(){ return pmAdm('w_import'); }
 // تصدير سجل المشتغلين: القاعدة بتقصر الإقليم/المكتب على محافظاتهم (v_workers_registry)
 function canExportWorkerRegistry(){ const f=pmFx('w_xlsx'); return f?f==='allow':['admin','project_manager','region','office'].includes(profile?.role); }
 // تصدير الإطار: الدالة get_project_frame_v11 بتقصر كل مستخدم على محافظاته
@@ -3180,9 +3183,9 @@ function canExportFrame(){ return !c1202Restricted() || ['region','office'].incl
 function canExportWorkers(){ return ['admin','project_manager'].includes(profile?.role); }
 function canExportAssignmentRoster(){ const f=pmFx('s_xlsx'); return f?f==='allow':['admin','project_manager','region','office'].includes(profile?.role); }
 function canViewWorkerAssignments(){ return ['admin','project_manager','region','office','followup'].includes(profile?.role); }
-function canViewWorkerFinance(){ return ['admin','project_manager','followup'].includes(profile?.role); }
-function canViewWorkerPenalties(){ return ['admin','project_manager','region','followup'].includes(profile?.role); }
-function canUploadWorkerMedia(){ return ['admin','region','office'].includes(profile?.role); }
+function canViewWorkerFinance(){ return pmOk('w_paid',['admin','project_manager','followup'].includes(profile?.role)); }
+function canViewWorkerPenalties(){ return pmOk('w_money',['admin','project_manager','region','followup'].includes(profile?.role)); }
+function canUploadWorkerMedia(){ return pmOk('w_media',['admin','region','office'].includes(profile?.role)); }
 
 const WORKER_MEDIA_DEFS = [
   { key:'profile_photo', label:'الصورة الشخصية', inputSuffix:'profile_photo' },
@@ -3952,7 +3955,7 @@ async function c12024ReadStructure(projectId){
     return data;
   },35000);
 }
-function c1202CanFinance(){return !c1202Restricted() && (profile?.role==='admin' || (profile?.role==='project_manager' && state.currentProjectCanManage===true));}
+function c1202CanFinance(){return pmFx('m_view',pmPj())==='allow' || !c1202Restricted() && (profile?.role==='admin' || (profile?.role==='project_manager' && state.currentProjectCanManage===true));}
 function c1202CanProjectLog(){return profile?.role==='admin' || profile?.role==='project_manager';}
 function c1202AssertExport(filename){
  if(!c1202Restricted()) return true;
@@ -4857,6 +4860,7 @@ function isNavActive(id){
   return state.tab === id;
 }
 
+const pmHub=()=>['s_ok','f_move','w_edit_ok','w_move_ok'].some(k=>pmFx(k)==='allow');
 function renderNav(){
   const role = profile.role;
   const nav = [];
@@ -4881,7 +4885,7 @@ function renderNav(){
   if(['admin','region','followup','office'].includes(role)){
     sharedItems.push({id:'governorates',label:'المحافظات',icon:'🏛️',action:'goToGovernorates()',badge:0});
   }
-  if(['admin','region','office','project_manager'].includes(role)){
+  if(['admin','region','office','project_manager'].includes(role)||pmHub()){
     const totalRequests =
       (pendingCounts.pending_seating || 0) +
       (pendingCounts.pending_structure || 0) +
@@ -4893,7 +4897,8 @@ function renderNav(){
   if(['admin','project_manager','region','office'].includes(role)){
     sharedItems.push({id:'exceptions',label:'الاستثناءات',icon:'⚠️',action:'goToExceptions()',badge:0});
     sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:pendingCounts.pending_dual||0});
-  }else if(pmFx('s_dual_ok')==='allow') sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:pendingCounts.pending_dual||0});
+  }else if(pmFx('s_exc')==='allow') sharedItems.push({id:'exceptions',label:'الاستثناءات',icon:'⚠️',action:'goToExceptions()',badge:0});
+  if(!['admin','project_manager','region','office'].includes(role)&&['s_dual_ok','s_dual'].some(k=>pmFx(k)==='allow')) sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:pendingCounts.pending_dual||0});
   if(sharedItems.length){
     addSection('المتابعة والخدمات المشتركة', 'support-domain');
     sharedItems.forEach(it => addItem(it.id,it.label,it.icon,it.action,it.badge));
@@ -4914,6 +4919,8 @@ function renderNav(){
     addItem('admin', 'الإدارة والصلاحيات', '⚙️', 'goToAdmin()');
     addItem('audit', 'سجل الإجراءات', '📜', 'goToAudit()');
   }
+
+  if(role !== 'admin' && pmFx('a_log')==='allow'){ addSection('إدارة النظام', 'support-domain'); addItem('audit', 'سجل الإجراءات', '📜', 'goToAudit()'); }
 
   const navEl = document.getElementById('navList');
   navEl.innerHTML = nav.map(item => {
@@ -5145,7 +5152,7 @@ function openProjectTab(tab){
   if(tab==='finance'&&!c1202CanFinance())return c1202Deny('المالية');
   if(tab==='log'&&!c1202CanProjectLog())return c1202Deny('سجل المشروع');
   if(tab==='quality'&&c1202Restricted())return c1202Deny('الجزاءات المالية');
-  if(tab==='cycles'&&c1202Restricted())return c1202Deny('إدارة الدورات');
+  if(tab==='cycles'&&c1202Restricted()&&pmFx('p_cycle',pmPj())!=='allow')return c1202Deny('إدارة الدورات');
   state.projectTab = tab;
   const body=document.getElementById('projectBody');
   if(body) body.innerHTML='<div class="empty-rich"><span class="spinner"></span><h3>جار فتح القسم...</h3></div>';
@@ -5725,7 +5732,7 @@ async function renderWorkers(){
         </div>
       </div>
 
-      ${profile.role==='admin' && stats.pending>0 ? `
+      ${pmAdm('w_state') && stats.pending>0 ? `
         <div style="cursor:pointer;background:#FBF2E1;border:1px solid #E8C87A;padding:12px 16px;border-radius:8px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;"
              onclick="setWorkerFilter('pending')">
           <div>⏳ يوجد <strong class="nums">${stats.pending}</strong> مشتغل بانتظار الموافقة</div>
@@ -5908,7 +5915,7 @@ function renderWorkersResultsArea(){
                 <td class="subtle">${esc(w.governorate_name || '—')}</td>
                 <td>${workerTypeBadge(w)}</td>
                 <td onclick="event.stopPropagation()">
-                  ${profile.role==='admin' ? `
+                  ${pmAdm('w_state',null,w.governorate_id) ? `
                     <select class="filter-select" style="font-size:12px;padding:4px 6px;"
                             onchange="inlineSetWorkerStatus(${jsa(w.id)}, this.value)">
                       ${['pending','active','inactive','rejected','archived']
@@ -6018,7 +6025,7 @@ async function wuLoad(id){
   const c=await callRPC('worker_unit_card_v51',{p_id:id}).catch(e=>{ console.warn('[unit card]',e.message); return null; }),e=document.getElementById('wuCard'); if(!e||String(state.activeWorkerId)!==String(id)) return; WU.c=c; WU.id=id;
   if(!c?.in){ e.innerHTML=''; return; }
   e.innerHTML=`<div class="card"><style>.wu-p{display:flex;flex-direction:column;gap:0;margin:10px 0}.wu-n{display:flex;align-items:center;gap:10px;border:1px solid #D5DFE9;border-right:5px solid #0D55A3;border-radius:10px;padding:8px 14px;background:#F8FAFD}.wu-n.me{border-right-color:#1E7F55;background:#E3F4EA;font-weight:700}.wu-n .subtle{margin-inline-start:auto;font-weight:400;text-align:left}.wu-w{background:#FBF2E1;border:1px solid #E8C87A;color:#6B4300;border-radius:10px;padding:9px 14px;margin:8px 0}.wu-a{color:#5A6B7F;line-height:1;padding:3px 0}</style>
-    <div class="flex-between"><h3 style="margin:0">🌳 التبعية الإدارية</h3>${c.admin?`<button class="btn btn-primary btn-sm" onclick="wuOpen()">✏️ تعديل التبعية</button>`:''}</div>
+    <div class="flex-between"><h3 style="margin:0">🌳 التبعية الإدارية</h3>${pmOk('w_unit_set',c.admin)?`<button class="btn btn-primary btn-sm" onclick="wuOpen()">✏️ تعديل التبعية</button>`:''}</div>
     ${c.path.length?`<div class="wu-p">${c.path.map((u,i)=>`<div style="margin-right:${i*22}px">${i?'<div class="wu-a" aria-hidden="true">↳</div>':''}<div class="wu-n ${i===c.path.length-1?'me':''}"><span>${esc(u.name)}</span><span class="subtle">${u.self?'هو مدير الوحدة':u.mgr?'المدير: '+esc(u.mgr):'المدير شاغر'}</span></div></div>`).join('')}</div>`:'<div class="wu-w">لسه ما اتحددش مكتبه أو إدارته.</div>'}
     <div class="subtle">${c.explicit?'التبعية محددة من الأدمن.':`ماشي مع مكتب محافظته (${esc(c.gov||'—')}). لو المحافظة اتغيرت، المكتب بيتغير معاها.`}</div>
     ${c.gov_diff?`<div class="wu-w" style="margin-top:8px">⚠ تابع لمكتب في محافظة ${esc(c.gov_diff)}، وبياناته مسجلة على محافظة ${esc(c.gov||'—')}.</div>`:''}
@@ -6156,7 +6163,7 @@ async function renderWorkerDetail(){
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           ${canEditWorkerMaster() ? `
             <button class="btn btn-outline btn-sm" onclick="openEditWorkerRequest(${jsa(w.id)})">
-              ✏️ ${profile.role==='admin'?'تعديل البيانات':'طلب تعديل'}
+              ✏️ ${pmAdm('w_edit',null,w.governorate_id)?'تعديل البيانات':'طلب تعديل'}
             </button>
           ` : ''}
           ${canManageWorkerInterview() ? `
@@ -6176,7 +6183,7 @@ async function renderWorkerDetail(){
               🔗 تسكين
             </button>
           ` : ''}
-          ${['admin','project_manager'].includes(profile.role) && w.current_project_id ? `
+          ${['m_pen','m_fire'].some(k=>pmOk(k,['admin','project_manager'].includes(profile.role),w.current_project_id,w.governorate_id)) && w.current_project_id ? `
             <button class="btn btn-outline btn-sm" onclick="openDisciplineModal(${jsa(w.id)},${jsq(w.full_name)},${jsa(w.current_project_id)},${jsq(w.current_project_name||'')})">
               ⚖️ إجراء تأديبي
             </button>
@@ -6191,9 +6198,9 @@ async function renderWorkerDetail(){
             <button class="btn btn-outline btn-sm" onclick="openWorkerStatusModal(${jsa(w.id)},${jsa(w.status)})">
               🔖 حالة المشتغل
             </button>
-            <button class="btn btn-danger-o btn-sm" onclick="confirmDeleteWorker(${jsa(w.id)},${jsq(w.full_name)})">
+            ${canDeleteWorker()?`<button class="btn btn-danger-o btn-sm" onclick="confirmDeleteWorker(${jsa(w.id)},${jsq(w.full_name)})">
               🗑️ حذف
-            </button>
+            </button>`:''}
           ` : ''}
         </div>
       </div>
@@ -6201,7 +6208,7 @@ async function renderWorkerDetail(){
       ${w.requested_governorate_id ? `
         <div style="background:#FBF2E1;border:1px solid #E8C87A;padding:12px 16px;border-radius:8px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div>🔄 طلب نقل معلّق إلى: <strong>${esc(govList.find(g=>g.id===w.requested_governorate_id)?.name || '—')}</strong> — بانتظار موافقة الأدمن</div>
-          ${profile.role==='admin' ? `
+          ${pmAdm('w_move_ok',null,w.governorate_id) ? `
             <div style="display:flex;gap:8px;">
               <button class="btn btn-primary btn-sm" onclick="approveTransfer(${jsa(w.id)})">قبول</button>
               <button class="btn btn-danger-o btn-sm" onclick="rejectTransfer(${jsa(w.id)})">رفض</button>
@@ -6482,7 +6489,7 @@ async function retOpen(){
 /* V52: permissions matrix. The rules come from the database catalogue; nothing is written here */
 const PX={d:null,user:'',q:'',u:null};
 const PX_R=['admin','project_manager','region','office','followup','evaluator','committee'];
-const PX_L={A:['كامل','a'],P:['مشروعه','p'],G:['محافظاته','g'],U:['وحدته','g'],C:['مشروعه (منسق)','p'],R:['بطلب واعتماد','r'],X:['بتكليف','x'],O:['صاحب المنصة','o'],N:['لا','n']};
+const PX_L={A:['كامل','a'],P:['مشروعه','p'],G:['محافظاته','g'],U:['وحدته','g'],C:['مشروعه (منسق)','p'],R:['بطلب واعتماد','r'],X:['بتكليف','x'],O:['صاحب المنصة','o'],N:['لا','n'],S:['نطاق محدد','g']};
 const pxB=l=>`<span class="px-b px-${PX_L[l][1]}">${PX_L[l][0]}</span>`;
 function goToPerms(id){ PX.user=id||''; PX.q=''; state.tab='admin-perms'; route(); }
 async function renderAdminPerms(){
@@ -6509,7 +6516,7 @@ async function renderAdminPerms(){
 }
 async function pxPaint(){
   const b=document.getElementById('pxB'),id=PX.user; PX.u=null; if(!b) return; if(!id) return pxDraw();
-  b.innerHTML='<span class="spinner"></span> جارِ التحميل...'; let u; try{ u=await callRPC('perm_user_v59',{p_user:id}); }catch(e){ if(PX.user===id) b.innerHTML=`<div class="subtle">تعذر التحميل: ${esc(e.message)}</div>`; return; }
+  b.innerHTML='<span class="spinner"></span> جارِ التحميل...'; let u; try{ u=await callRPC('perm_user_v60',{p_user:id}); }catch(e){ if(PX.user===id) b.innerHTML=`<div class="subtle">تعذر التحميل: ${esc(e.message)}</div>`; return; }
   if(PX.user!==id||!document.getElementById('pxB')) return; PX.u=u; pxDraw();
 }
 function pxDraw(){
@@ -6517,7 +6524,7 @@ function pxDraw(){
   const N=s=>wuNm(s),R=(u||PX.d).rows.filter(r=>!q||N(r.label+' '+r.grp).includes(q)),cols=PX_R.filter(r=>PX.d.counts[r]);
   const name=r=>`${esc(r.label)}${r.locked?' <span title="مقفولة: لا تُمنح باستثناء" aria-label="مقفولة">🔒</span>':''}${r.note?`<div class="subtle">${esc(r.note)}</div>`:''}`;
   const ed=!!u?.can_edit&&u.role!=='admin'; let g='',n=u?(ed?4:3):cols.length+1; const body=R.map(r=>{ const h=r.grp!==g?`<tr class="px-h"><td colspan="${n}">${esc(g=r.grp)}</td></tr>`:'';
-    return h+(u?`<tr><td>${name(r)}</td><td>${pxB(r.role_lv)}</td><td>${pxB(r.lv)}${r.why?`<div class="subtle">${esc(r.why)}</div>`:''}${r.fx?`<div class="subtle">${r.fx.on?'':'⏸ استثناء مش ساري · '}${r.fx.until?`لحد ${esc(r.fx.until.split('-').reverse().join('/'))} · `:''}${esc(r.fx.reason)}</div>`:''}</td>${ed?`<td>${r.opts?.length||r.fx?`<button class="btn btn-outline btn-sm" aria-label="تعديل ${esc(r.label)}" onclick="pxEdit(${jsa(r.key)})">تعديل</button>`:''}</td>`:''}</tr>`:`<tr><td>${name(r)}</td>${cols.map(c=>`<td>${pxB(r.lv[PX_R.indexOf(c)])}</td>`).join('')}</tr>`); }).join('');
+    return h+(u?`<tr><td>${name(r)}</td><td>${pxB(r.role_lv)}</td><td>${pxB(r.lv)}${r.why?`<div class="subtle">${esc(r.why)}</div>`:''}${r.fx?`<div class="subtle">${r.fx.on?'':'⏸ استثناء مش ساري · '}${r.fx.where?`في: ${esc(r.fx.where)} · `:''}${r.fx.until?`لحد ${esc(r.fx.until.split('-').reverse().join('/'))} · `:''}${esc(r.fx.reason)}</div>`:''}</td>${ed?`<td>${r.opts?.length||r.fx?`<button class="btn btn-outline btn-sm" aria-label="تعديل ${esc(r.label)}" onclick="pxEdit(${jsa(r.key)})">تعديل</button>`:`<span class="subtle">${esc(r.off==='حرجة'?'🔒 حرجة':r.off||'مش لدوره')}</span>`}</td>`:''}</tr>`:`<tr><td>${name(r)}</td>${cols.map(c=>`<td>${pxB(r.lv[PX_R.indexOf(c)])}</td>`).join('')}</tr>`); }).join('');
   const L=[['محافظاته',u?.govs],['مشروعاته',u?.projects],['منسق في',u?.coord],['مدير وحدة',u?.units]].filter(x=>x[1]?.length);
   b.innerHTML=(u?`<div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 6px">${esc(u.name||'—')}</h3><div>${roleIcon(u.role)} ${esc(roleAr(u.role))} · ${u.active?'<span class="badge badge-success">نشط</span>':'<span class="badge badge-muted">معطَّل</span>'}${u.owner?' · <strong>صاحب المنصة</strong>':''}</div>
       ${L.map(x=>`<div style="margin-top:6px"><strong>${x[0]}:</strong> ${esc(x[1].join('، '))}</div>`).join('')||(u.role==='admin'||u.role==='followup'?'<div class="subtle" style="margin-top:6px">كل المحافظات والمشروعات</div>':'<div class="subtle" style="margin-top:6px">مفيش محافظة أو مشروع أو وحدة مسندة له</div>')}</div>`:'')
@@ -6525,17 +6532,24 @@ function pxDraw(){
     +(R.length?`<div class="px-t" tabindex="0" role="region" aria-label="جدول الصلاحيات"><table><thead><tr><th>الصلاحية</th>${u?`<th>حسب دوره</th><th>الفعلي دلوقتي</th>${ed?'<th>تعديل</th>':''}`:cols.map(c=>`<th>${esc(roleAr(c))}<div class="subtle">${fmtNum(PX.d.counts[c])} نشط</div></th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`:'<div class="subtle">مفيش صلاحية بالاسم ده.</div>');
 }
 /* V59: allow or stop one permission for one user */
+const PX_AX={g:['g'],p:['p'],b:['p','g'],n:[]},PX_AN={p:'مشروعات معينة',g:'محافظات معينة'};
 function pxEdit(k){
   const u=PX.u,r=u.rows.find(x=>x.key===k),cur=r.fx?.effect||'',O=[['','حسب الدور',`زي أي ${roleAr(u.role)}`],...(r.opts||[]).map(x=>x==='allow'?['allow','سماح','يقدر يعملها حتى لو دوره ما يسمحش']:['deny','منع','ما يقدرش يعملها حتى لو دوره يسمح'])];
-  showModal('pxE',`<div class="modal-box" style="max-width:520px"><h3>${esc(r.label)}</h3><p class="sub">${esc(u.name||'')} — ${esc(roleAr(u.role))}</p>${r.note?`<p class="subtle">${esc(r.note)}</p>`:''}
-    <fieldset style="border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:12px"><legend style="font-weight:700;padding:0 6px">الصلاحية</legend>${O.map(([v,l,s])=>`<label style="display:block;margin:8px 0;cursor:pointer"><input type="radio" name="pxV" value="${v}" ${v===cur?'checked':''} style="width:17px;height:17px;min-height:0"> <strong>${l}</strong> <span class="subtle">${esc(s)}</span></label>`).join('')}</fieldset>
+  const box=a=>{ const on=(a==='p'?r.fx?.projects:r.fx?.govs)||[],L=u.pick?.[a]||[]; return `<div style="margin-top:8px"><label style="display:block;cursor:pointer"><input type="checkbox" id="pxS_${a}" ${on.length?'checked':''} onchange="document.getElementById('pxL_${a}').style.display=this.checked?'':'none'" style="width:17px;height:17px;min-height:0"> ${PX_AN[a]}</label>
+    <div id="pxL_${a}" class="px-l" style="${on.length?'':'display:none'}">${L.map(x=>`<label><input type="checkbox" value="${esc(String(x.id))}" ${on.map(String).includes(String(x.id))?'checked':''}> ${esc(x.n)}</label>`).join('')}</div></div>`; };
+  showModal('pxE',`<div class="modal-box" style="max-width:560px"><h3>${esc(r.label)}</h3><p class="sub">${esc(u.name||'')} — ${esc(roleAr(u.role))}</p>${r.note?`<p class="subtle">${esc(r.note)}</p>`:''}
+    <fieldset class="px-fs"><legend>الصلاحية</legend>${O.map(([v,l,s])=>`<label style="display:block;margin:8px 0;cursor:pointer"><input type="radio" name="pxV" value="${v}" ${v===cur?'checked':''} onchange="pxScope()" style="width:17px;height:17px;min-height:0"> <strong>${l}</strong> <span class="subtle">${esc(s)}</span></label>`).join('')}</fieldset>
+    ${PX_AX[r.ax]?.length?`<fieldset class="px-fs" id="pxSc"><legend>النطاق</legend><div class="subtle">من غير اختيار: كل نطاق المستخدم. السماح عمره ما بيعدّي المشروعات والمحافظات اللي هو أصلًا يوصل لها.</div>${PX_AX[r.ax].map(box).join('')}</fieldset>`:''}
     <div class="field"><label for="pxWhy">السبب *</label><input id="pxWhy" class="input" maxlength="300" value="${esc(r.fx?.reason||'')}"></div>
     <div class="field"><label for="pxTo">لحد تاريخ (اختياري)</label><input id="pxTo" class="input" type="date" value="${esc(r.fx?.until||'')}"><div class="subtle" style="margin-top:4px">سيبه فاضي لو الصلاحية مستمرة.</div></div>
-    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('pxE')">إلغاء</button><button class="btn btn-primary" onclick="pxSave(${jsa(k)},this)">حفظ</button></div></div>`);
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('pxE')">إلغاء</button><button class="btn btn-primary" onclick="pxSave(${jsa(k)},this)">حفظ</button></div></div><style>.px-fs{border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:12px}.px-fs legend{font-weight:700;padding:0 6px}.px-l{max-height:170px;overflow:auto;border:1px solid #E3EAF1;border-radius:8px;padding:6px 10px;margin-top:6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 10px}.px-l label{cursor:pointer;font-size:13px}.px-l input{width:15px;height:15px;min-height:0}</style>`); pxScope();
 }
+function pxScope(){ const e=document.getElementById('pxSc'); if(e) e.style.display=document.querySelector('input[name=pxV]:checked')?.value?'':'none'; }
 async function pxSave(k,b){
-  const v=document.querySelector('input[name=pxV]:checked')?.value||null,w=document.getElementById('pxWhy').value.trim(),r=PX.u.rows.find(x=>x.key===k); if(!v&&!r.fx) return closeModal('pxE'); if(w.length<5) return showToast('اكتب السبب (5 أحرف على الأقل)','danger'); b.disabled=true;
-  try{ await callRPC('perm_set_v59',{p_user:PX.user,p_key:k,p_effect:v,p_reason:w,p_until:v?document.getElementById('pxTo').value||null:null}); closeModal('pxE'); showToast('✅ تم حفظ الصلاحية','success'); await pxPaint(); }catch(e){ b.disabled=false; showToast(e.message,'danger'); }
+  const v=document.querySelector('input[name=pxV]:checked')?.value||null,w=document.getElementById('pxWhy').value.trim(),r=PX.u.rows.find(x=>x.key===k),S={}; if(!v&&!r.fx) return closeModal('pxE'); if(w.length<5) return showToast('اكتب السبب (5 أحرف على الأقل)','danger');
+  for(const a of ['p','g']) if(v&&document.getElementById('pxS_'+a)?.checked){ S[a]=[...document.querySelectorAll('#pxL_'+a+' input:checked')].map(x=>a==='g'?Number(x.value):x.value); if(!S[a].length) return showToast('علّم على '+PX_AN[a]+' أو شيل الاختيار','danger'); }
+  b.disabled=true;
+  try{ await callRPC('perm_set_v60',{p_user:PX.user,p_key:k,p_effect:v,p_reason:w,p_until:v?document.getElementById('pxTo').value||null:null,p_projects:S.p||null,p_govs:S.g||null}); closeModal('pxE'); showToast('✅ تم حفظ الصلاحية','success'); await pxPaint(); }catch(e){ b.disabled=false; showToast(e.message,'danger'); }
 }
 async function renderAdminUsers(){
   if(profile.role !== 'admin') return showToast('متاح للمشرف العام فقط', 'danger');
@@ -7941,7 +7955,7 @@ async function openCreateAssignmentModal(){
                 onclick="closeModal('createAssignModal')">إلغاء</button>
         <button class="btn btn-primary" id="btnCreateAssign"
                 onclick="submitCreateAssignment()">
-          ${['region','office'].includes(profile?.role)?'📨 إرسال طلب تسكين':'🔗 إنشاء التسكين'}
+          ${['region','office'].includes(profile?.role)&&pmFx('s_new',pmPj())!=='allow'?'📨 إرسال طلب تسكين':'🔗 إنشاء التسكين'}
         </button>
       </div>
     </div>
@@ -8005,7 +8019,7 @@ async function submitCreateAssignment(){
   };
 
   try{
-    if(['region','office'].includes(profile.role)){
+    if(['region','office'].includes(profile.role)&&pmFx('s_new',pmPj())!=='allow'){
       await callRPC('v11_submit_seating_request',{
         p_type:'assign',
         p_slot_id:slotId,
@@ -8181,7 +8195,8 @@ async function submitOverrideConflict(){
 }
 
 function openEndAssignmentModal(assignmentId, personName){
-  const isRequest=['region','office'].includes(profile?.role);
+  if(!pmOk('s_end',['admin','project_manager','region','office'].includes(profile?.role),pmPj())) return showToast('غير مصرح لك بإنهاء التسكين','danger');
+  const isRequest=['region','office'].includes(profile?.role)&&pmFx('s_end',pmPj())!=='allow';
   const modalHtml = `
     <div class="modal-box">
       <h3>${isRequest?'📨 طلب إنهاء التسكين':'⏹️ إنهاء التسكين'}</h3>
@@ -8218,7 +8233,7 @@ async function submitEndAssignment(assignmentId){
   const reason = document.getElementById('endReason').value.trim() || null;
   
   if(!endDate) return showToast('تاريخ الإنهاء مطلوب', 'danger');
-  const isRequest=['region','office'].includes(profile?.role);
+  const isRequest=['region','office'].includes(profile?.role)&&pmFx('s_end',pmPj())!=='allow';
   if(isRequest && (!reason || reason.length<10)){
     return showToast('سبب طلب الإنهاء مطلوب (10 أحرف على الأقل)','danger');
   }
@@ -10326,7 +10341,7 @@ async function renderProjectDetail(){
     const financeVisible=c1202CanFinance();
 
     const tabs=[
-      ['overview','📊','نظرة عامة'],['setup','⚙️','إعداد المشروع'],...(!c1202Restricted()?[['cycles','🔄','الدورات والإطار']]:[]),
+      ['overview','📊','نظرة عامة'],['setup','⚙️','إعداد المشروع'],...(!c1202Restricted()||pmFx('p_cycle',proj.id)==='allow'?[['cycles','🔄','الدورات والإطار']]:[]),
       ['workforce','👥','خطة القوى البشرية'],['structure','🧩','الهيكل'],['assignments','🔗','التسكينات'],['requests','📨','طلبات المشروع'],
       ['training','🎓','التدريب'],['operations','📦','الإسناد ووحدات العمل'],['execution','📈','أرصدة التنفيذ'],
       ...(!c1202Restricted()?[['quality','🛡️','الجودة والجزاءات']]:[]),
@@ -10525,8 +10540,8 @@ async function renderProjectStructureTab(proj, govIds){
       byGov[s.governorate_id][s.role + 's'].push(s);
     });
 
-    const canEdit = isCentral();
-    const canAssign = ['admin','region','office','project_manager'].includes(profile?.role);
+    const canEdit = pmOk('p_slots',isCentral(),proj.id);
+    const canAssign = pmOk('s_new',['admin','region','office','project_manager'].includes(profile?.role),proj.id);
     const blockedRowsV19 = await blockedPromiseV19;
     
     body.innerHTML = `
@@ -10821,7 +10836,7 @@ function structureDeleteErrorC13(err){
   return message||'تعذر حذف الكود. أعد المحاولة بعد التحقق من الاتصال.';
 }
 async function deleteStructureSlot(slotId){
-  if(!isCentral()) return showToast('غير مصرح لك بحذف أكواد الهيكل', 'danger');
+  if(!pmOk('p_slots',isCentral(),pmPj())) return showToast('غير مصرح لك بحذف أكواد الهيكل', 'danger');
   if(structureDeletePendingC13.has(slotId)) return;
   const projectId=state.activeProjectId;
   if(!projectId) return showToast('أعد فتح المشروع قبل حذف الكود','danger');
@@ -10852,7 +10867,7 @@ async function deleteStructureSlot(slotId){
 }
 
 async function openAssignToSlotModal(slotId){
-  if(!canWriteOperational()){
+  if(!pmOk('s_new',['admin','project_manager','region','office'].includes(profile?.role),pmPj())){
     return showToast('غير مصرح لك بالتسكين','danger');
   }
 
@@ -11258,7 +11273,7 @@ async function rejectEditReq(reqId){
 let _auditAllCache = [];
 
 async function renderAudit(){
-  if(profile.role !== 'admin') return showToast('متاح للمشرف العام فقط', 'danger');
+  if(!pmAdm('a_log')) return showToast('متاح للمشرف العام فقط', 'danger');
 
   setBreadcrumb([{label:'سجل الإجراءات'}]);
   const c = document.getElementById('content');
@@ -11728,7 +11743,7 @@ function renderImportReview(changes, newCandidates, totalRows, stats){
   stats = stats || {missingNid:[], existingMatched: totalRows - newCandidates.length};
   const validNew = newCandidates.filter(c => c.valid);
   const invalidNew = newCandidates.filter(c => !c.valid);
-  const isAdminUser = profile.role === 'admin';
+  const isAdminUser = pmAdm('w_edit'), pmN = profile.role==='admin', pmJ = pmAdm('w_job'), pmV = pmAdm('w_field');
 
   const modalHtml = `
     <div class="modal-box wide">
@@ -12452,7 +12467,7 @@ async function submitQuickAssign(workerId){
   }
 
   try {
-    const isRequest=['region','office'].includes(profile?.role);
+    const isRequest=['region','office'].includes(profile?.role)&&pmFx('s_new')!=='allow';
     if(isRequest){
       await callRPC('v11_submit_seating_request',{
         p_type:'assign',p_slot_id:slotId,p_individual_id:workerId,
@@ -12566,10 +12581,10 @@ async function openDisciplineModal(workerId, workerName, projectId, projectName)
       <div class="field" style="margin-bottom:14px;">
         <label>نوع الإجراء</label>
         <select id="dp_type" onchange="onDisciplineTypeChange()">
-          <option value="penalty">جزاء (خصم مبلغ)</option>
-          <option value="reward">مكافأة تشجيعية</option>
-          <option value="dismissal">فصل من المشروع</option>
-          <option value="replacement">استبدال بفرد آخر</option>
+          ${pmOk('m_pen',['admin','project_manager'].includes(profile.role),projectId)?`<option value="penalty">جزاء (خصم مبلغ)</option>
+          <option value="reward">مكافأة تشجيعية</option>`:''}
+          ${pmOk('m_fire',['admin','project_manager'].includes(profile.role),projectId)?`<option value="dismissal">فصل من المشروع</option>
+          <option value="replacement">استبدال بفرد آخر</option>`:''}
         </select>
       </div>
 
@@ -12742,17 +12757,17 @@ async function openEditWorkerRequest(workerId){
   } catch(e) { console.warn('[job fields]', e.message); }
   _editWorkerOriginal = w;
 
-  const isAdminUser = profile.role === 'admin';
+  const isAdminUser = pmAdm('w_edit'), pmN = profile.role==='admin', pmJ = pmAdm('w_job'), pmV = pmAdm('w_field');
 
   const modalHtml = `
     <div class="modal-box wide">
       <h3>✏️ ${isAdminUser ? 'تعديل بيانات المشتغل' : 'طلب تعديل بيانات المشتغل'}</h3>
-      <p class="sub">${isAdminUser ? 'بصفتك مشرف عام، الحفظ هنا مباشر بدون الحاجة لاعتماد.' : 'سيُرسَل التعديل كطلب للمشرف العام للمراجعة والاعتماد قبل التطبيق.'}</p>
+      <p class="sub">${isAdminUser ? 'الحفظ هنا مباشر من غير اعتماد.' : 'سيُرسَل التعديل كطلب للمشرف العام للمراجعة والاعتماد قبل التطبيق.'}</p>
 
       <div class="modal-section">البيانات الأساسية</div>
       <div class="form-row">
         <div class="field"><label>الاسم بالكامل</label><input id="ew_name" value="${esc(w.full_name||'')}"></div>
-        ${isAdminUser?`<div class="field"><label>الرقم القومي * <span class="subtle">(للمشرف العام فقط)</span></label><input id="ew_nid" class="nums" dir="ltr" inputmode="numeric" maxlength="14" autocomplete="off" value="${esc(w.national_id||'')}"></div>`:''}
+        ${pmN?`<div class="field"><label>الرقم القومي * <span class="subtle">(للمشرف العام فقط)</span></label><input id="ew_nid" class="nums" dir="ltr" inputmode="numeric" maxlength="14" autocomplete="off" value="${esc(w.national_id||'')}"></div>`:''}
         <div class="field"><label>النوع</label>
           <select id="ew_gender">
             <option value="">غير محدد</option>
@@ -12780,7 +12795,7 @@ async function openEditWorkerRequest(workerId){
         <div class="field"><label>الرقم الكودي (للموظف الداخلي)</label><input id="ew_empcode" value="${esc(w.internal_employee_code||'')}"></div>
       </div>
 
-      ${jobSectionHtml('ew', w, {contract:w.contract_type, readOnly:!isAdminUser, override:isAdminUser})}
+      ${jobSectionHtml('ew', w, {contract:w.contract_type, readOnly:!pmJ, override:pmV})}
 
       <div class="modal-section">البيانات العلمية</div>
       <div class="form-row">
@@ -12855,7 +12870,7 @@ function _yn(v){ return v===''? null : v==='true'; }
 
 async function submitEditWorkerRequest(workerId, isAdminUser){
   if(!canEditWorkerMaster()) return showToast('غير مصرح لك بتعديل بيانات المشتغل', 'danger');
-  isAdminUser = profile.role === 'admin';
+  isAdminUser = pmAdm('w_edit'); const pmN = profile.role==='admin', pmJ = pmAdm('w_job'), pmV = pmAdm('w_field');
   const o = _editWorkerOriginal || {};
   const form = {
     full_name: document.getElementById('ew_name').value.trim(),
@@ -12880,7 +12895,7 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
   };
 
   /* V29: correcting the national ID. The server also restricts it to the admin, checks the format and duplicates, and logs it. */
-  const nidInput = isAdminUser ? document.getElementById('ew_nid') : null;
+  const nidInput = pmN ? document.getElementById('ew_nid') : null;
   let nidChanged = false;
   if(nidInput){
     const nid = nidInput.value.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s/g,'');
@@ -12906,16 +12921,17 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
   // grade / admin position (admin only) — saved through set_individual_job_profile
   const jobForm = jobReadForm('ew');
   const jobIsInternal = form.contract_type === 'internal';
-  const jobChanged = isAdminUser && jobIsInternal && ['job_group','job_level','admin_position','admin_position_other']
+  const jobChanged = pmJ && jobIsInternal && ['job_group','job_level','admin_position','admin_position_other']
     .some(k => String(jobForm[k] ?? '') !== String(o[k] ?? ''));
-  const ovrChanged = isAdminUser && jobIsInternal && jobForm.has_override && (
+  const ovrChanged = pmV && jobIsInternal && jobForm.has_override && (
     String(jobForm.field_eligible_override ?? '') !== String(o.field_eligible_override ?? '') ||
     String(jobForm.field_override_reason ?? '') !== String(o.field_override_reason ?? ''));
-  if(isAdminUser && jobIsInternal && (jobChanged || ovrChanged || o.contract_type !== 'internal')){
+  if(pmJ && jobIsInternal && (jobChanged || ovrChanged || o.contract_type !== 'internal')){
     const jobErr = jobValidate(jobForm);
     if(jobErr) return showToast(jobErr, 'danger');
   }
 
+  if(Object.keys(changes).length && !isAdminUser && !pmOk('w_edit',['region','office'].includes(profile.role))) return showToast('مسموح لك تعدّل '+[pmJ?'الدرجة الوظيفية':'',pmV?'الإتاحة للعمل الميداني':''].filter(Boolean).join(' و')+' بس، مش باقي البيانات','danger');
   if(!Object.keys(changes).length && !hasMediaFiles && !jobChanged && !ovrChanged){
     return showToast('لا يوجد أي تعديل فعلي أو ملفات جديدة', 'danger');
   }
@@ -12940,7 +12956,7 @@ async function submitEditWorkerRequest(workerId, isAdminUser){
       if(error) throw error;
       actionMessage = 'تم حفظ التعديلات';
     }
-    if(jobChanged || (isAdminUser && jobIsInternal && o.contract_type !== 'internal')){
+    if(jobChanged || (pmJ && isAdminUser && jobIsInternal && o.contract_type !== 'internal')){
       await callRPC('set_individual_job_profile', {
         p_individual_id: workerId,
         p_job_group: jobForm.job_group,
@@ -13616,7 +13632,7 @@ async function renderProjectWorkforceTab(proj){
     const all=raw.filter(r=>!c1202Restricted()||(c1202GetGovId(r)!=null&&c1202AllowGov(c1202GetGovId(r))))
       .sort((a,b)=>c1202GovOrder(c1202GetGovId(a),c1202GetGovId(b))||c1202CodeOrder.compare(String(a.role||''),String(b.role||'')));
 
-    const canEdit=state.currentProjectCanManage===true || isAdmin();
+    const canEdit=pmOk('p_rule',state.currentProjectCanManage===true || isAdmin(),proj.id);
 
     body.innerHTML=`
       <div class="v11-note">
@@ -14408,9 +14424,10 @@ function addProjectDaysC1(value,days){
   if(!validProjectDateC1(result)) throw new Error('تاريخ الدورة خارج النطاق المتاح');
   return result;
 }
-function canEditProjectC1(projectId){
+const pmCyc=()=>pmOk('p_cycle',state.currentProjectCanManage===true,pmPj());
+function canEditProjectC1(projectId,kind){
   return !!projectId && state.activeProjectId===projectId &&
-    state.activeProjectCache?.id===projectId && state.currentProjectCanManage===true;
+    state.activeProjectCache?.id===projectId && (kind==='version'?state.currentProjectCanManage===true:pmCyc());
 }
 function requireProjectEditC1(projectId){
   if(canEditProjectC1(projectId)) return true;
@@ -14494,16 +14511,16 @@ async function renderProjectCyclesRC1E(proj){
     state.projectCycles=cycles;
     body.innerHTML=`<div class="v11-note"><strong>الدورة</strong> = تشغيل متكرر للمشروع بفترة وإطار ومستهدف مستقلين. القالب العام للهيكل والأسعار يُحفظ Snapshot عند إنشاء الدورة. إغلاق الدورة يمنع تعديل إطارها وإسنادها وتنفيذها، وتظل تسويتها متاحة.</div>
       <div class="v11-section-title"><div><h3 style="margin:0;">🔄 دورات المشروع</h3><div class="subtle">المدة الافتراضية: ${proj.default_cycle_days||'—'} يوم</div></div>
-      ${state.currentProjectCanManage?`<button class="btn btn-amber btn-sm" onclick="openCreateCycleRC1E(${jsa(proj.id)})">+ دورة جديدة</button>`:''}</div>
+      ${pmCyc()?`<button class="btn btn-amber btn-sm" onclick="openCreateCycleRC1E(${jsa(proj.id)})">+ دورة جديدة</button>`:''}</div>
       ${cycles.length?`<div class="card" style="padding:0;overflow:hidden;"><div class="table-wrap"><table><thead><tr><th>الدورة</th><th>الفترة</th><th>إطار العمل</th><th>المستهدف</th><th>وحدات الإطار</th><th>المسند</th><th>كامل</th><th>جزئي</th><th>مستبعد</th><th>متبقٍ</th><th>الحالة</th><th></th></tr></thead><tbody>
         ${cycles.map(c=>`<tr><td><strong class="nums">${esc(c.cycle_code)}</strong><div class="subtle">${esc(c.title||'')}</div></td>
         <td class="nums">${fmtDate(c.start_date)} → ${fmtDate(c.end_date)}</td><td>${esc(c.frame_name||c.frame_code||'—')}<div class="subtle">${esc(c.frame_reference||'')}</div></td>
         <td class="nums">${fmtNum(c.target_count||0)}</td><td class="nums">${fmtNum(c.units_total||0)}</td><td class="nums">${fmtNum(c.execution_target||0)}</td><td class="nums">${fmtNum(c.execution_full||0)}</td><td class="nums">${fmtNum(c.execution_partial||0)}</td><td class="nums">${fmtNum(c.execution_excluded||0)}</td><td class="nums">${fmtNum(cycleRemainingV12(c))}</td>
         <td><span class="badge ${c.status==='open'?'badge-success':'badge-navy'}">${cycleStatusArRC1E(c.status)}</span></td>
         <td><button class="link-btn" onclick="selectProjectCycleRC1E(${jsa(c.id)})">${c.id===state.activeCycleId?'محددة':'اختيار'}</button>
-        ${state.currentProjectCanManage&&['open','draft'].includes(c.status)?`<button class="link-btn" style="color:var(--danger);" onclick="openCycleStatusV12(${jsa(c.id)},'closed')">🔒 إغلاق</button>`:''}
-        ${state.currentProjectCanManage&&['open','draft'].includes(c.status)?`<button class="link-btn" onclick="openEditCycleV14(${jsa(c.id)})">✏️ تعديل</button>`:''}
-        ${state.currentProjectCanManage&&['closed','settled'].includes(c.status)?`<button class="link-btn" onclick="openCycleStatusV12(${jsa(c.id)},'open')">🔓 إعادة فتح</button>`:''}</td></tr>`).join('')}
+        ${pmCyc()&&['open','draft'].includes(c.status)?`<button class="link-btn" style="color:var(--danger);" onclick="openCycleStatusV12(${jsa(c.id)},'closed')">🔒 إغلاق</button>`:''}
+        ${pmCyc()&&['open','draft'].includes(c.status)?`<button class="link-btn" onclick="openEditCycleV14(${jsa(c.id)})">✏️ تعديل</button>`:''}
+        ${pmCyc()&&['closed','settled'].includes(c.status)?`<button class="link-btn" onclick="openCycleStatusV12(${jsa(c.id)},'open')">🔓 إعادة فتح</button>`:''}</td></tr>`).join('')}
       </tbody></table></div></div>`:`<div class="empty-rich"><div class="icon">🔄</div><h3>لا توجد دورات بعد</h3></div>`}`;
   }catch(e){showError('projectBody',e.message);}
 }
@@ -14533,7 +14550,7 @@ async function submitCycleStatusV12(id,status){
 
 /* V14: تعديل بيانات الدورة — للمشرف العام ومسؤول المشروع، والدورة مفتوحة (الخادم يفرض نفس القواعد) */
 async function openEditCycleV14(id){
-  if(!state.currentProjectCanManage) return showToast('تعديل بيانات الدورة متاح للمشرف العام ومسؤول المشروع فقط','danger');
+  if(!pmCyc()) return showToast('تعديل بيانات الدورة متاح للمشرف العام ومسؤول المشروع فقط','danger');
   const c=finCycleInfo(id); if(!c) return;
   const r=await sb.from('project_cycles').select('notes').eq('id',id).single();
   if(r.error) return showToast('تعذر تحميل بيانات الدورة: '+r.error.message,'danger');
@@ -15153,7 +15170,7 @@ async function renderProjectSetupV11(proj){
     body.innerHTML=`
       <div class="grid cols-2">
         <div class="card">
-          <div class="v11-section-title"><h3>⚙️ البيانات الأساسية</h3>${isAdmin()||state.currentProjectCanManage===true?`<button class="btn btn-outline btn-sm" onclick="openProjectEditModal()">✏️ تعديل</button>`:''}</div>
+          <div class="v11-section-title"><h3>⚙️ البيانات الأساسية</h3>${pmOk('p_edit',isAdmin()||state.currentProjectCanManage===true,proj.id)?`<button class="btn btn-outline btn-sm" onclick="openProjectEditModal()">✏️ تعديل</button>`:''}</div>
           <table style="font-size:13px;">
             <tr><td class="subtle">الكود</td><td class="nums">${esc(proj.code)}</td></tr>
             <tr><td class="subtle">الاسم</td><td><strong>${esc(proj.name)}</strong></td></tr>
@@ -15162,7 +15179,7 @@ async function renderProjectSetupV11(proj){
             <tr><td class="subtle">الفترة العامة</td><td class="nums">${fmtDate(proj.start_date)} → ${fmtDate(proj.end_date)}</td></tr>
             <tr><td class="subtle">طبيعة المشروع</td><td>
               <span class="badge ${proj.project_mode==='recurring'?'badge-teal':'badge-navy'}">${proj.project_mode==='recurring'?`دوري · ${proj.default_cycle_days||'—'} يوم`:'عادي / مرة واحدة'}</span>
-              ${state.currentProjectCanManage?`<button class="link-btn" onclick="openConfigureProjectModeRC1E(${jsa(proj.id)})">تغيير</button>`:''}
+              ${pmCyc()?`<button class="link-btn" onclick="openConfigureProjectModeRC1E(${jsa(proj.id)})">تغيير</button>`:''}
             </td></tr>
             <tr><td class="subtle">الحالة</td><td>${esc(proj.status||'—')}</td></tr>
           </table>
@@ -15544,7 +15561,7 @@ async function renderProjectTrainingV11Tab(proj){
         p_project_id:proj.id,
         p_cycle_id:proj.project_mode==='recurring'?(state.activeCycleId||null):null
       }),
-      c1202Restricted()?Promise.resolve(false):callRPC('can_manage_project_training_v11',{p_project_id:proj.id})
+      c1202Restricted()&&pmFx('t_new',proj.id)!=='allow'?Promise.resolve(false):callRPC('can_manage_project_training_v11',{p_project_id:proj.id})
     ]);
 
     body.innerHTML=`
@@ -15750,7 +15767,7 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
       callRPC(c1202Restricted()?'c1202_training_units':'get_training_units_v11',{p_event_id:eventId}),
       callRPC(c1202Restricted()?'c1202_training_participants':'get_training_operation_participants_v11',{p_event_id:eventId}),
       c1202Restricted()?Promise.resolve([]):callRPC('get_training_operation_staff_v11',{p_event_id:eventId}),
-      c1202Restricted()?Promise.resolve(false):callRPC('can_manage_training_setup_v11',{p_event_id:eventId})
+      c1202Restricted()&&pmFx('t_new',pmPj())!=='allow'?Promise.resolve(false):callRPC('can_manage_training_setup_v11',{p_event_id:eventId})
     ]);
     if(evRes.error) throw evRes.error;
     if(c1202Restricted() && !(units||[]).length)
@@ -15868,7 +15885,7 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
                     <button class="link-btn" onclick="openTrainingUnitModalRC1L(${jsa(eventId)},${jsa(u.id)})">تعديل</button>
                     <button class="link-btn danger" onclick="deleteTrainingUnitRC1M(${jsa(u.id)},${jsq(u.title||u.unit_code)})">حذف</button>
                   `:''}
-                  ${!c1202Restricted()&&canManage&&u.status!=='completed'&&u.status!=='cancelled'?`<button class="link-btn" onclick="completeTrainingUnitRC1L(${jsa(u.id)})">إكمال</button>`:''}
+                  ${canManage&&u.status!=='completed'&&u.status!=='cancelled'?`<button class="link-btn" onclick="completeTrainingUnitRC1L(${jsa(u.id)})">إكمال</button>`:''}
                 </td>
               </tr>
             `).join('')}</tbody>
@@ -15882,7 +15899,7 @@ async function renderTrainingOperationWorkspaceRC1L(proj,eventId){
         <div class="v11-section-title">
           <div><h3>👥 المشاركون</h3><div class="subtle">المتدربون آليًا حسب محافظة التسكين؛ الأدوار التدريبية الأخرى يمكن إضافتها يدويًا.</div></div>
           <div style="display:flex;gap:7px;">
-            ${!c1202Restricted()&&canManage?`<button class="btn btn-outline btn-sm" onclick="syncTrainingParticipantsRC1L(${jsa(eventId)})">🔄 مزامنة</button>`:''}
+            ${canManage?`<button class="btn btn-outline btn-sm" onclick="syncTrainingParticipantsRC1L(${jsa(eventId)})">🔄 مزامنة</button>`:''}
             ${canManage?`<button class="btn btn-amber btn-sm" onclick="openTrainingParticipantsV11(${jsa(eventId)},${jsa(proj.id)})">إدارة المشاركين</button>`:''}
           </div>
         </div>
@@ -16203,7 +16220,7 @@ async function viewTrainingMaterialRC1(id){
 }
 
 async function syncTrainingParticipantsRC1L(eventId){
-  if(c1202Restricted()) return showToast('غير مصرح بمزامنة المشاركين', 'danger');
+  if(c1202Restricted()&&pmFx('t_new',pmPj())!=='allow') return showToast('غير مصرح بمزامنة المشاركين', 'danger');
   try{
     const n=await callRPC('sync_training_event_participants_v11',{p_event_id:eventId});
     showToast(`✅ تمت مزامنة المشاركين (${n||0})`,'success');
@@ -16302,7 +16319,7 @@ async function saveTrainingUnitRC1L(eventId,unitId=null){
 }
 
 async function completeTrainingUnitRC1L(unitId){
-  if(c1202Restricted()) return showToast('غير مصرح بإكمال وحدة التدريب', 'danger');
+  if(c1202Restricted()&&pmFx('t_new',pmPj())!=='allow') return showToast('غير مصرح بإكمال وحدة التدريب', 'danger');
   if(!confirm('إكمال هذه الوحدة؟ يجب تسجيل حضور جميع المتدربين لكل أيامها.')) return;
   try{
     await callRPC('set_training_unit_completed_v11',{p_unit_id:unitId});
@@ -29597,7 +29614,7 @@ async function hvLoad(pid){
     <div class="table-wrap"><table><thead><tr><th>الكود</th><th>الباحث القديم</th><th>المتبقي</th><th>بيفضل باسمه</th><th>الباحث الجديد</th><th></th></tr></thead><tbody>${hvL.map(r=>`<tr><td>${esc(r.code)}<div class="subtle">${esc(r.gov||'')}</div></td><td>${esc(r.name)}<div class="subtle">انتهى ${esc(r.ended||'')}</div></td><td><strong>${r.open}</strong></td><td>${r.kept}</td><td>${r.next?esc(r.next.name):'<span class="subtle">الكود لسه شاغر</span>'}</td><td>${r.pending?`<span class="subtle">طلب نقل معلّق (${r.pending})</span>`:r.next?`<button class="btn btn-primary btn-sm" onclick="hvOpen(${jsa(r.id)})">🔄 إعادة إسناد المتبقي</button>`:'<span class="subtle">سكّن باحث جديد الأول</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function hvOpen(id){
-  const r=hvL.find(x=>x.id===id); if(!r?.next) return; const q=['region','office'].includes(profile?.role);
+  const r=hvL.find(x=>x.id===id); if(!r?.next) return; const q=['region','office'].includes(profile?.role)&&pmFx('f_move',pmPj())!=='allow';
   showModal('hvModal',`<div class="modal-box"><h3>🔄 إعادة إسناد المتبقي: كود ${esc(r.code)}</h3><p class="sub">${r.open} استمارة هتتنقل من <strong>${esc(r.name)}</strong> إلى <strong>${esc(r.next.name)}</strong>.${r.kept?` و${r.kept} استمارة هتفضل باسم ${esc(r.name)}.`:''}</p>
     <div class="field"><label for="hvR">سبب إعادة الإسناد * (10 أحرف على الأقل)</label><textarea id="hvR" class="input" rows="2">${esc('انتهاء عمل الباحث السابق'+(r.reason?`: ${r.reason}`:''))}</textarea></div>${q?'<p class="sub">الطلب هيروح لمدير المشروع أو المشرف العام للاعتماد.</p>':''}
     <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('hvModal')">إلغاء</button><button class="btn btn-primary" id="hvOk" onclick="hvGo(${jsa(id)})">${q?'📨 إرسال الطلب':'تنفيذ النقل'}</button></div></div>`);
@@ -31043,7 +31060,7 @@ async function submitFrameAssignmentV11(mode,govId){
     if(mode==='selected'){
       const allow=!!document.getElementById('fr_allow_reassign')?.checked;
       const reason=document.getElementById('fr_assign_reason')?.value.trim()||null;
-      const isLocal=['region','office'].includes(profile.role);
+      const isLocal=['region','office'].includes(profile.role)&&pmFx('f_move',pmPj())!=='allow';
       const currentRows=selectedFrameRowsV11();
       const anyAssigned=currentRows.some(r=>!!r.current_assignment_id);
       if(isLocal&&(allow||anyAssigned)){
@@ -31133,7 +31150,7 @@ async function submitFrameUnassignV11(){
   if(reason.length<5) return showToast('أدخل سببًا لا يقل عن 5 أحرف','danger');
 
   try{
-    const isLocal=['region','office'].includes(profile.role);
+    const isLocal=['region','office'].includes(profile.role)&&pmFx('f_move',pmPj())!=='allow';
     if(isLocal){
       if(reason.length<10)return showToast('سبب الطلب يجب ألا يقل عن 10 أحرف','danger');
       const currentRows=selectedFrameRowsV11();
@@ -32383,7 +32400,7 @@ function seatingReviewButtons(r){
   return `<small>${esc(r.start_date||'')} – ${esc(r.end_date||'—')} · ${r.regional_at?'وافق الإقليم':'بدون موافقة إقليمية'}</small>
     ${editable?`<button class="btn btn-outline btn-sm" onclick="editSeatingReview(${jsa(id)})">تعديل الطلب</button>`:''}
     ${editable&&r.regional&&!r.regional_at?`<button class="btn btn-success btn-sm" onclick="approveSeatingRegion(${jsa(id)})">موافقة الإقليم</button>`:''}
-    ${r.status==='pending'&&r.can_approve&&['admin','project_manager'].includes(profile.role)?`
+    ${r.status==='pending'&&r.can_approve?`
     <button class="btn btn-success btn-sm" onclick="finalSeatingReview(${jsa(id)},true)">اعتماد نهائي</button>
     <button class="btn btn-danger-outline btn-sm" onclick="finalSeatingReview(${jsa(id)},false)">رفض</button>`:''}
     ${r.status!=='pending'?esc(v11ReqStatus(r.status)):''}`;
@@ -32415,7 +32432,7 @@ async function decideDualV23(id,approve){
 let dualV23={workers:[],slots:[],same:false};
 /* V31: same=true asks for a second code in the worker's own project. */
 async function openDualRequestV23(workerId=null,same=false){
-  if(!['admin','project_manager','region','office'].includes(profile.role)) return showToast('غير مصرح','danger');
+  if(!pmOk('s_dual',['admin','project_manager','region','office'].includes(profile.role))) return showToast('غير مصرح','danger');
   try{ dualV23.workers=await callRPC('get_dual_workers_v23',{})||[]; }
   catch(e){ return showToast(e.message,'danger'); }
   dualV23.slots=[]; dualV23.same=same===true;
@@ -32990,14 +33007,14 @@ function editChangesHtml(ch){
 }
 
 async function renderRequestsHub(){
- if(!['admin','project_manager','region','office'].includes(profile.role))
+ if(!['admin','project_manager','region','office'].includes(profile.role)&&!pmHub())
    return showError('content','لا توجد صلاحية لدخول مركز الطلبات');
  setBreadcrumb([{label:'مركز الطلبات'}]);
  const c=document.getElementById('content');showLoading('content','جار تحميل الطلبات ضمن صلاحياتك...');
  try{
   await refreshPendingCounts();
   const [oldHub,seating]=await Promise.all([
-    ['admin','region'].includes(profile.role)?c120Rpc('c120_requests'):
+    ['admin','region'].includes(profile.role)||pmFx('w_edit_ok')==='allow'||pmFx('w_move_ok')==='allow'?c120Rpc('c120_requests'):
        Promise.resolve({seating:[],structure:[],edits:[],transfers:[]}),
     loadSeatingReviewRows()
   ]);
@@ -33011,8 +33028,9 @@ async function renderRequestsHub(){
     ['structure','🏗️ الهيكل'],['edits','✏️ بيانات المشتغل'],['transfers','🔄 نقل المحافظة']];
   const allowed=allCategories.filter(([k])=>profile.role==='admin' ||
     (profile.role==='region'&&['seating','frame','structure'].includes(k)) ||
-    (['project_manager','office'].includes(profile.role)&&['seating','frame'].includes(k)));
-  if(!allowed.some(x=>x[0]===c120.requestTab))c120.requestTab='seating';
+    (['project_manager','office'].includes(profile.role)&&['seating','frame'].includes(k)) ||
+    pmFx({seating:'s_ok',frame:'f_move',edits:'w_edit_ok',transfers:'w_move_ok'}[k])==='allow');
+  if(!allowed.some(x=>x[0]===c120.requestTab))c120.requestTab=allowed[0]?.[0]||'seating';
   const tab=c120.requestTab;
   const items=Array.isArray(d[tab])?d[tab]:[];
   const truncated=tab==='frame'&&v11PendingKind('frame')>frame.length;
@@ -33106,9 +33124,9 @@ async function c120DecideRequest(tab,id,approve){
 }
 async function renderSeatingRequests(){c120.requestTab='seating';return renderRequestsHub();}
 async function renderAdminStructureRequests(){c120.requestTab='structure';return renderRequestsHub();}
-async function renderAdminEditRequests(){if(profile.role!=='admin')return showError('content','للمشرف العام فقط');
+async function renderAdminEditRequests(){if(!pmAdm('w_edit_ok'))return showError('content','للمشرف العام فقط');
  c120.requestTab='edits';return renderRequestsHub();}
-async function renderAdminTransferRequests(){if(profile.role!=='admin')return showError('content','للمشرف العام فقط');
+async function renderAdminTransferRequests(){if(!pmAdm('w_move_ok'))return showError('content','للمشرف العام فقط');
  c120.requestTab='transfers';return renderRequestsHub();}
 
 async function refreshPendingCounts(){
@@ -33126,7 +33144,7 @@ async function refreshPendingCounts(){
    const base=await callRPC('v11_pending_approval_inbox',{});
    let exceptionItems=[];
    let exceptionWarning='';
-   if(['admin','project_manager'].includes(profile.role)){
+   if(pmOk('s_exc',['admin','project_manager'].includes(profile.role))){
      try{
        const all=await c120Rpc('c120_exceptions');
        exceptionItems=(all||[]).filter(x=>x.status==='pending'&&x.can_review===true)
@@ -33161,7 +33179,7 @@ async function refreshPendingCounts(){
  try{await v11Notif.fetching;}finally{v11Notif.fetching=null;}
 }
 async function renderExceptions(){
- if(!['admin','project_manager','region','office'].includes(profile.role))return showError('content','غير مصرح');
+ if(!['admin','project_manager','region','office'].includes(profile.role)&&pmFx('s_exc')!=='allow')return showError('content','غير مصرح');
  const c=document.getElementById('content');showLoading('content','جارِ تحميل الاستثناءات حسب الصلاحيات...');
  try{const items=await c120Rpc('c120_exceptions');
  c.innerHTML=`<div class="card"><div class="flex-between"><h2>⚠️ الاستثناءات</h2>
@@ -33215,8 +33233,8 @@ async function c120DecideException(id,approve){
  }catch(e){showToast(e.message,'danger');}
 }
 async function renderConflicts(){
- const canAsk=['admin','project_manager','region','office'].includes(profile.role);
- if(!canAsk&&pmFx('s_dual_ok')!=='allow')return showError('content','غير مصرح');
+ const canAsk=pmOk('s_dual',['admin','project_manager','region','office'].includes(profile.role));
+ if(!canAsk&&pmFx('s_dual_ok')!=='allow'&&!['admin','project_manager','region','office'].includes(profile.role))return showError('content','غير مصرح');
  const c=document.getElementById('content');showLoading('content','جارِ تحميل التعارضات ضمن الصلاحية...');
  try{
  /* V26: requests to seat a worker in a second project live here (request, approve, reject). */
@@ -33336,7 +33354,7 @@ var GB = {
 async function gdLoadAccessV1(force){
   if(!profile?.id){ window.gdAccessV1 = {}; window.pmMineV59 = {}; return window.gdAccessV1; }
   if(!force && window.gdAccessV1 && window.gdAccessV1For === profile.id) return window.gdAccessV1;
-  const [ga,pm] = await Promise.all([callRPC('gd_my_access', {}).catch(()=>null), callRPC('perm_mine_v59', {}).catch(()=>null)]);
+  const [ga,pm] = await Promise.all([callRPC('gd_my_access', {}).catch(()=>null), callRPC('perm_mine_v60', {}).catch(()=>null)]);
   window.gdAccessV1 = ga || {}; window.pmMineV59 = pm || {};
   window.gdAccessV1For = profile.id;
   return window.gdAccessV1;
