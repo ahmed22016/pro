@@ -2358,7 +2358,7 @@ function v11CountChip(n){
 // V1.0: all six user roles receive scoped, informational notices.
 const v1Info={unread:0,items:[],loaded:false,error:'',profileId:null,showArchive:false,archived:[]};
 function v11CanNotify(){return !!profile;}
-function v1CanApproveNotif(){return !!profile&&['admin','project_manager','region','office'].includes(profile.role);}
+function v1CanApproveNotif(){return !!profile&&(['admin','project_manager','region','office'].includes(profile.role)||pmFx('s_dual_ok')==='allow');}
 async function v1LoadInfo(){
   const uid=profile?.id;
   if(!uid)return;
@@ -3162,6 +3162,8 @@ function isReadOnly(){
 function visibleWorkerQuery(query){
   return isAdmin() ? query : query.neq('status','archived');
 }
+/* V59: what the owner allowed or stopped for this user on top of his role. The database decides again on every action */
+const pmFx=k=>window.pmMineV59?.[k];
 function canViewWorkers(){ return ['admin','project_manager','region','office','committee','followup'].includes(profile?.role); }
 function canCreateWorker(){ return ['admin','region','office'].includes(profile?.role); }
 function canEditWorkerMaster(){ return ['admin','region','office'].includes(profile?.role); }
@@ -3172,11 +3174,11 @@ function canChangeWorkerStatus(){ return profile?.role === 'admin'; }
 function canDeleteWorker(){ return profile?.role === 'admin'; }
 function canImportWorkers(){ return profile?.role === 'admin'; }
 // تصدير سجل المشتغلين: القاعدة بتقصر الإقليم/المكتب على محافظاتهم (v_workers_registry)
-function canExportWorkerRegistry(){ return ['admin','project_manager','region','office'].includes(profile?.role); }
+function canExportWorkerRegistry(){ const f=pmFx('w_xlsx'); return f?f==='allow':['admin','project_manager','region','office'].includes(profile?.role); }
 // تصدير الإطار: الدالة get_project_frame_v11 بتقصر كل مستخدم على محافظاته
 function canExportFrame(){ return !c1202Restricted() || ['region','office'].includes(profile?.role); }
 function canExportWorkers(){ return ['admin','project_manager'].includes(profile?.role); }
-function canExportAssignmentRoster(){ return ['admin','project_manager','region','office'].includes(profile?.role); }
+function canExportAssignmentRoster(){ const f=pmFx('s_xlsx'); return f?f==='allow':['admin','project_manager','region','office'].includes(profile?.role); }
 function canViewWorkerAssignments(){ return ['admin','project_manager','region','office','followup'].includes(profile?.role); }
 function canViewWorkerFinance(){ return ['admin','project_manager','followup'].includes(profile?.role); }
 function canViewWorkerPenalties(){ return ['admin','project_manager','region','followup'].includes(profile?.role); }
@@ -3956,7 +3958,7 @@ function c1202AssertExport(filename){
  if(!c1202Restricted()) return true;
  // مشرف الإقليم ومسؤول المكتب: البيانات اللي بتتصدّر أصلًا مقصورة على محافظاتهم من السيرفر
  if(['region','office'].includes(profile?.role)) return true;
- if(/^موقف_التنفيذ_/.test(String(filename||''))) return true;
+ const n=String(filename||''); if(/^موقف_التنفيذ_/.test(n)||(/^تسكين_/.test(n)&&pmFx('s_xlsx')==='allow')||(/^مكافآت_/.test(n)&&pmFx('m_xlsx')==='allow')||(/^(المشتغلون|تقرير )/.test(n)&&pmFx('w_xlsx')==='allow')) return true;
  showToast('صلاحيتك تسمح بتصدير موقف التنفيذ فقط','danger');return false;
 }
 const c1202CodeOrder = new Intl.Collator('en',{numeric:true,sensitivity:'base'});
@@ -4891,7 +4893,7 @@ function renderNav(){
   if(['admin','project_manager','region','office'].includes(role)){
     sharedItems.push({id:'exceptions',label:'الاستثناءات',icon:'⚠️',action:'goToExceptions()',badge:0});
     sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:pendingCounts.pending_dual||0});
-  }
+  }else if(pmFx('s_dual_ok')==='allow') sharedItems.push({id:'conflicts',label:'التعارضات',icon:'🔴',action:'goToConflicts()',badge:pendingCounts.pending_dual||0});
   if(sharedItems.length){
     addSection('المتابعة والخدمات المشتركة', 'support-domain');
     sharedItems.forEach(it => addItem(it.id,it.label,it.icon,it.action,it.badge));
@@ -6507,20 +6509,33 @@ async function renderAdminPerms(){
 }
 async function pxPaint(){
   const b=document.getElementById('pxB'),id=PX.user; PX.u=null; if(!b) return; if(!id) return pxDraw();
-  b.innerHTML='<span class="spinner"></span> جارِ التحميل...'; let u; try{ u=await callRPC('perm_user_v52',{p_user:id}); }catch(e){ if(PX.user===id) b.innerHTML=`<div class="subtle">تعذر التحميل: ${esc(e.message)}</div>`; return; }
+  b.innerHTML='<span class="spinner"></span> جارِ التحميل...'; let u; try{ u=await callRPC('perm_user_v59',{p_user:id}); }catch(e){ if(PX.user===id) b.innerHTML=`<div class="subtle">تعذر التحميل: ${esc(e.message)}</div>`; return; }
   if(PX.user!==id||!document.getElementById('pxB')) return; PX.u=u; pxDraw();
 }
 function pxDraw(){
   const b=document.getElementById('pxB'); if(!b||!PX.d||(PX.user&&!PX.u)) return; const u=PX.u,q=wuNm(PX.q);
   const N=s=>wuNm(s),R=(u||PX.d).rows.filter(r=>!q||N(r.label+' '+r.grp).includes(q)),cols=PX_R.filter(r=>PX.d.counts[r]);
   const name=r=>`${esc(r.label)}${r.locked?' <span title="مقفولة: لا تُمنح باستثناء" aria-label="مقفولة">🔒</span>':''}${r.note?`<div class="subtle">${esc(r.note)}</div>`:''}`;
-  let g='',n=u?3:cols.length+1; const body=R.map(r=>{ const h=r.grp!==g?`<tr class="px-h"><td colspan="${n}">${esc(g=r.grp)}</td></tr>`:'';
-    return h+(u?`<tr><td>${name(r)}</td><td>${pxB(r.role_lv)}</td><td>${pxB(r.lv)}${r.why?`<div class="subtle">${esc(r.why)}</div>`:''}</td></tr>`:`<tr><td>${name(r)}</td>${cols.map(c=>`<td>${pxB(r.lv[PX_R.indexOf(c)])}</td>`).join('')}</tr>`); }).join('');
+  const ed=!!u?.can_edit&&u.role!=='admin'; let g='',n=u?(ed?4:3):cols.length+1; const body=R.map(r=>{ const h=r.grp!==g?`<tr class="px-h"><td colspan="${n}">${esc(g=r.grp)}</td></tr>`:'';
+    return h+(u?`<tr><td>${name(r)}</td><td>${pxB(r.role_lv)}</td><td>${pxB(r.lv)}${r.why?`<div class="subtle">${esc(r.why)}</div>`:''}${r.fx?`<div class="subtle">${r.fx.on?'':'⏸ استثناء مش ساري · '}${r.fx.until?`لحد ${esc(r.fx.until.split('-').reverse().join('/'))} · `:''}${esc(r.fx.reason)}</div>`:''}</td>${ed?`<td>${r.opts?.length||r.fx?`<button class="btn btn-outline btn-sm" aria-label="تعديل ${esc(r.label)}" onclick="pxEdit(${jsa(r.key)})">تعديل</button>`:''}</td>`:''}</tr>`:`<tr><td>${name(r)}</td>${cols.map(c=>`<td>${pxB(r.lv[PX_R.indexOf(c)])}</td>`).join('')}</tr>`); }).join('');
   const L=[['محافظاته',u?.govs],['مشروعاته',u?.projects],['منسق في',u?.coord],['مدير وحدة',u?.units]].filter(x=>x[1]?.length);
   b.innerHTML=(u?`<div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 6px">${esc(u.name||'—')}</h3><div>${roleIcon(u.role)} ${esc(roleAr(u.role))} · ${u.active?'<span class="badge badge-success">نشط</span>':'<span class="badge badge-muted">معطَّل</span>'}${u.owner?' · <strong>صاحب المنصة</strong>':''}</div>
       ${L.map(x=>`<div style="margin-top:6px"><strong>${x[0]}:</strong> ${esc(x[1].join('، '))}</div>`).join('')||(u.role==='admin'||u.role==='followup'?'<div class="subtle" style="margin-top:6px">كل المحافظات والمشروعات</div>':'<div class="subtle" style="margin-top:6px">مفيش محافظة أو مشروع أو وحدة مسندة له</div>')}</div>`:'')
     +`<div class="px-k">${(u?'APGRCN':'APGURXON').split('').filter(l=>l!=='C'||u.coord.length).map(pxB).join('')}</div>`
-    +(R.length?`<div class="px-t" tabindex="0" role="region" aria-label="جدول الصلاحيات"><table><thead><tr><th>الصلاحية</th>${u?'<th>حسب دوره</th><th>الفعلي دلوقتي</th>':cols.map(c=>`<th>${esc(roleAr(c))}<div class="subtle">${fmtNum(PX.d.counts[c])} نشط</div></th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`:'<div class="subtle">مفيش صلاحية بالاسم ده.</div>');
+    +(R.length?`<div class="px-t" tabindex="0" role="region" aria-label="جدول الصلاحيات"><table><thead><tr><th>الصلاحية</th>${u?`<th>حسب دوره</th><th>الفعلي دلوقتي</th>${ed?'<th>تعديل</th>':''}`:cols.map(c=>`<th>${esc(roleAr(c))}<div class="subtle">${fmtNum(PX.d.counts[c])} نشط</div></th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`:'<div class="subtle">مفيش صلاحية بالاسم ده.</div>');
+}
+/* V59: allow or stop one permission for one user */
+function pxEdit(k){
+  const u=PX.u,r=u.rows.find(x=>x.key===k),cur=r.fx?.effect||'',O=[['','حسب الدور',`زي أي ${roleAr(u.role)}`],...(r.opts||[]).map(x=>x==='allow'?['allow','سماح','يقدر يعملها حتى لو دوره ما يسمحش']:['deny','منع','ما يقدرش يعملها حتى لو دوره يسمح'])];
+  showModal('pxE',`<div class="modal-box" style="max-width:520px"><h3>${esc(r.label)}</h3><p class="sub">${esc(u.name||'')} — ${esc(roleAr(u.role))}</p>${r.note?`<p class="subtle">${esc(r.note)}</p>`:''}
+    <fieldset style="border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:12px"><legend style="font-weight:700;padding:0 6px">الصلاحية</legend>${O.map(([v,l,s])=>`<label style="display:block;margin:8px 0;cursor:pointer"><input type="radio" name="pxV" value="${v}" ${v===cur?'checked':''} style="width:17px;height:17px;min-height:0"> <strong>${l}</strong> <span class="subtle">${esc(s)}</span></label>`).join('')}</fieldset>
+    <div class="field"><label for="pxWhy">السبب *</label><input id="pxWhy" class="input" maxlength="300" value="${esc(r.fx?.reason||'')}"></div>
+    <div class="field"><label for="pxTo">لحد تاريخ (اختياري)</label><input id="pxTo" class="input" type="date" value="${esc(r.fx?.until||'')}"><div class="subtle" style="margin-top:4px">سيبه فاضي لو الصلاحية مستمرة.</div></div>
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('pxE')">إلغاء</button><button class="btn btn-primary" onclick="pxSave(${jsa(k)},this)">حفظ</button></div></div>`);
+}
+async function pxSave(k,b){
+  const v=document.querySelector('input[name=pxV]:checked')?.value||null,w=document.getElementById('pxWhy').value.trim(),r=PX.u.rows.find(x=>x.key===k); if(!v&&!r.fx) return closeModal('pxE'); if(w.length<5) return showToast('اكتب السبب (5 أحرف على الأقل)','danger'); b.disabled=true;
+  try{ await callRPC('perm_set_v59',{p_user:PX.user,p_key:k,p_effect:v,p_reason:w,p_until:v?document.getElementById('pxTo').value||null:null}); closeModal('pxE'); showToast('✅ تم حفظ الصلاحية','success'); await pxPaint(); }catch(e){ b.disabled=false; showToast(e.message,'danger'); }
 }
 async function renderAdminUsers(){
   if(profile.role !== 'admin') return showToast('متاح للمشرف العام فقط', 'danger');
@@ -12015,13 +12030,14 @@ async function exportWorkersExcel(){
 }
 
 function assignmentExportButton(projectId){
-  if(!canExportAssignmentRoster()) return '';
-  return `<button class="btn btn-outline btn-sm" onclick="exportAssignmentRoster(${jsq(projectId)},this)">تصدير التسكين Excel</button>`+
+  const rw=pmFx('m_xlsx')==='allow'?`<button class="btn btn-outline btn-sm" onclick="exportProjectRewardsV59(${jsq(projectId)},this)">⬇ مكافآت المشروع Excel</button> `:'';
+  if(!canExportAssignmentRoster()) return rw;
+  return rw+`<button class="btn btn-outline btn-sm" onclick="exportAssignmentRoster(${jsq(projectId)},this)">تصدير التسكين Excel</button>`+
     (canExportAssignmentMedia() ? ` <button class="btn btn-outline btn-sm" title="الصورة الشخصية + البطاقة وجه وظهر لكل المسكّنين حاليًا — ملف ZIP" onclick="exportAssignmentMedia(${jsq(projectId)},this)">🖼️ تصدير الصور</button>` : '');
 }
 
 /* ===== تصدير صور المشتغلين حسب التسكين (أدمن + مسؤول المشروع) ===== */
-function canExportAssignmentMedia(){ return ['admin','project_manager'].includes(profile?.role); }
+function canExportAssignmentMedia(){ return ['admin','project_manager'].includes(profile?.role)&&pmFx('s_xlsx')!=='deny'; }
 
 let _jszipPromise=null;
 function loadJSZip(){
@@ -12117,6 +12133,22 @@ async function exportAssignmentMedia(projectId,button){
   }finally{
     if(button){ button.disabled=false; button.innerHTML=label; }
   }
+}
+
+/* V59: the issued payments and rewards of a project, for who was allowed to see them. Read only */
+async function exportProjectRewardsV59(projectId,button){
+  if(pmFx('m_xlsx')!=='allow') return showToast('غير مصرح بتنزيل المكافآت','danger'); button.disabled=true;
+  try{
+    const {data:p,error:e0}=await sb.from('projects').select('name,code').eq('id',projectId).maybeSingle(); if(e0) throw e0; if(!p) throw new Error('المشروع غير متاح لهذا الحساب');
+    const {data:B,error:e1}=await sb.from('project_payment_batches_v11').select('id,batch_code,title,batch_date,batch_type,status').eq('project_id',projectId).not('status','in','(draft,cancelled,archived)').order('batch_no'); if(e1) throw e1;
+    if(!B.length) return showToast('لا توجد مكافآت أو دفعات صادرة في المشروع ده','info');
+    const L=await fetchAllPagedV11(o=>sb.from('project_payment_batch_lines_v11').select('id,batch_id,governorate_id,full_name_snapshot,project_slot_code_snapshot,contract_type_snapshot,role_snapshot,admin_role_label,amount,notes',o).in('batch_id',B.map(b=>b.id)).order('id')); if(L.error) throw L.error;
+    if(!L.data.length) return showToast('الدفعات الصادرة مفيهاش مستحقين','info');
+    const m=new Map(B.map(b=>[b.id,b])),ST={issued:'صادرة',approved:'معتمدة',paid:'مصروفة',partially_paid:'مصروفة جزئيًا',review:'قيد المراجعة'};
+    const rows=L.data.map(l=>{ const b=m.get(l.batch_id); return {'كود الدفعة':b.batch_code,'الدفعة':b.title,'النوع':b.batch_type==='advance'?'دفعة':'مكافأة','التاريخ':b.batch_date||'','الحالة':ST[b.status]||b.status,'المحافظة':govName(l.governorate_id)||'','اسم المشتغل':l.full_name_snapshot,'كود الهيكل':l.project_slot_code_snapshot||'','الارتباط بالعمل':contractAr(l.contract_type_snapshot),'الدور':l.admin_role_label||slotRoleAr(l.role_snapshot)||'','المبلغ':Number(l.amount||0),'ملاحظات':l.notes||''}; })
+      .sort((a,b)=>a['كود الدفعة'].localeCompare(b['كود الدفعة'],'en',{numeric:true})||a['اسم المشتغل'].localeCompare(b['اسم المشتغل'],'ar'));
+    await ensureXLSXV11(); exportToExcel__impl([{name:'المكافآت والدفعات',rows,columnWidths:Object.keys(rows[0]).map(k=>({wch:Math.min(44,Math.max(12,k.length+3,...rows.slice(0,60).map(r=>String(r[k]??'').length+3)))}))}],`مكافآت_${String(p.code||projectId).replace(/[^\w-]/g,'_')}.xlsx`);
+  }catch(e){ showToast('تعذر التنزيل: '+e.message,'danger'); }finally{ button.disabled=false; }
 }
 
 async function exportAssignmentRoster(projectId,button){
@@ -32343,7 +32375,7 @@ function seatingReviewButtons(r){
   if(r.dual) return `<div><span class="badge badge-amber">${r.same_project?'👥 وظيفة إضافية في نفس المشروع':'🔗 ربط بمشروعين'}</span></div>
     <small>${esc(r.start_date||'')} – ${esc(r.end_date||'—')}</small>
     ${r.dual_with?`<div class="subtle">متسكن أيضًا في: ${esc(r.dual_with)}</div>`:''}
-    ${r.status==='pending'?(r.can_approve&&['admin','project_manager'].includes(profile.role)?`
+    ${r.status==='pending'?(r.can_approve?`
     <button class="btn btn-success btn-sm" onclick="decideDualV23(${jsa(id)},true)">${r.same_project?'اعتماد الوظيفة الإضافية':'اعتماد الربط'}</button>
     <button class="btn btn-danger-outline btn-sm" onclick="decideDualV23(${jsa(id)},false)">رفض</button>`
       :'<span class="badge badge-muted">بانتظار مشرف المشروع أو المشرف العام</span>'):esc(v11ReqStatus(r.status))}`;
@@ -33183,7 +33215,8 @@ async function c120DecideException(id,approve){
  }catch(e){showToast(e.message,'danger');}
 }
 async function renderConflicts(){
- if(!['admin','project_manager','region','office'].includes(profile.role))return showError('content','غير مصرح');
+ const canAsk=['admin','project_manager','region','office'].includes(profile.role);
+ if(!canAsk&&pmFx('s_dual_ok')!=='allow')return showError('content','غير مصرح');
  const c=document.getElementById('content');showLoading('content','جارِ تحميل التعارضات ضمن الصلاحية...');
  try{
  /* V26: requests to seat a worker in a second project live here (request, approve, reject). */
@@ -33193,8 +33226,8 @@ async function renderConflicts(){
  const waiting=dual.filter(r=>r.status==='pending').length;
  const items=d?.items||[];
  c.innerHTML=`<div class="card"><div class="flex-between" style="gap:8px;flex-wrap:wrap"><h2>🔗 طلبات الربط والوظيفة الإضافية ${v11CountChip(waiting)}</h2>
- <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">+ ربط بمشروع إضافي</button>
- <button class="btn btn-primary btn-sm" onclick="openDualRequestV23(null,true)">+ وظيفة إضافية في نفس المشروع</button></div></div>
+ ${canAsk?`<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-amber btn-sm" onclick="openDualRequestV23()">+ ربط بمشروع إضافي</button>
+ <button class="btn btn-primary btn-sm" onclick="openDualRequestV23(null,true)">+ وظيفة إضافية في نفس المشروع</button></div>`:''}</div>
  <p class="subtle">لتسكين مشتغل في مشروعين، أو بكودين في نفس المشروع، بفترة متداخلة. يعتمده مشرف المشروع المطلوب أو المشرف العام، ويصل إشعار لمشرف مشروعه الحالي عند الربط بمشروع آخر.</p>
  ${!dual.length?'<div class="empty-state">لا توجد طلبات ربط في نطاقك</div>':`<div class="table-wrap"><table>
  <thead><tr><th>المشتغل</th><th>المشروع المطلوب / الكود</th><th>السبب</th><th>مقدم الطلب</th><th>القرار</th></tr></thead><tbody>
@@ -33301,9 +33334,10 @@ var GB = {
 };
 
 async function gdLoadAccessV1(force){
-  if(!profile?.id){ window.gdAccessV1 = {}; return window.gdAccessV1; }
+  if(!profile?.id){ window.gdAccessV1 = {}; window.pmMineV59 = {}; return window.gdAccessV1; }
   if(!force && window.gdAccessV1 && window.gdAccessV1For === profile.id) return window.gdAccessV1;
-  try{ window.gdAccessV1 = (await callRPC('gd_my_access', {})) || {}; }catch(e){ window.gdAccessV1 = {}; }
+  const [ga,pm] = await Promise.all([callRPC('gd_my_access', {}).catch(()=>null), callRPC('perm_mine_v59', {}).catch(()=>null)]);
+  window.gdAccessV1 = ga || {}; window.pmMineV59 = pm || {};
   window.gdAccessV1For = profile.id;
   return window.gdAccessV1;
 }
@@ -33344,7 +33378,7 @@ function gbTabs(){
     <div class="filter-bar" style="margin-bottom:14px;">
       <button class="filter-pill ${GB.view!=='officers'?'active':''}" onclick="goToGeneralBatchesV1('list')">💰 دفعات الصرف العام</button>
       ${gbCan('is_admin')?`<button class="filter-pill ${GB.view==='officers'?'active':''}" onclick="goToGeneralBatchesV1('officers')">👤 تكليفات المسؤولين</button>`:''}
-      <span class="subtle" style="margin-inline-start:auto;">صلاحيتك: ${gbCan('is_admin')?'أدمن':[gbCan('prepare')?'إعداد':'',gbCan('approve')?'اعتماد وصرف':''].filter(Boolean).join(' + ')||'اطلاع'}</span>
+      <span class="subtle" style="margin-inline-start:auto;">صلاحيتك: ${gbCan('is_admin')?'أدمن':[gbCan('prepare')?'إعداد':'',gbCan('approve')?'اعتماد وصرف':'',!gbCan('prepare')&&!gbCan('approve')?'عرض وتنزيل':''].filter(Boolean).join(' + ')||'اطلاع'}</span>
     </div>`;
 }
 
