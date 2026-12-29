@@ -5801,6 +5801,72 @@ async function resetWorkerPortalPassword(individualId,btn){
   finally{ if(btn) btn.disabled=false; loadWorkerPortalCard(individualId); }
 }
 
+/* ===== V51: the worker's place in the structure. Everybody who can open the worker sees it, only the admin changes it ===== */
+const WU={c:null,id:null,tree:[],to:null,open:new Set()};
+const WU_L={1:'رئاسة القطاع',2:'إدارة مركزية',3:'إدارة عامة',4:'مكتب'};
+const wuNm=s=>String(s??'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();
+async function wuLoad(id){
+  const c=await callRPC('worker_unit_card_v51',{p_id:id}).catch(e=>{ console.warn('[unit card]',e.message); return null; }),e=document.getElementById('wuCard'); if(!e||String(state.activeWorkerId)!==String(id)) return; WU.c=c; WU.id=id;
+  if(!c?.in){ e.innerHTML=''; return; }
+  e.innerHTML=`<div class="card"><style>.wu-p{display:flex;flex-direction:column;gap:0;margin:10px 0}.wu-n{display:flex;align-items:center;gap:10px;border:1px solid #D5DFE9;border-right:5px solid #0D55A3;border-radius:10px;padding:8px 14px;background:#F8FAFD}.wu-n.me{border-right-color:#1E7F55;background:#E3F4EA;font-weight:700}.wu-n .subtle{margin-inline-start:auto;font-weight:400;text-align:left}.wu-w{background:#FBF2E1;border:1px solid #E8C87A;color:#6B4300;border-radius:10px;padding:9px 14px;margin:8px 0}.wu-a{color:#5A6B7F;line-height:1;padding:3px 0}</style>
+    <div class="flex-between"><h3 style="margin:0">🌳 التبعية الإدارية</h3>${c.admin?`<button class="btn btn-primary btn-sm" onclick="wuOpen()">✏️ تعديل التبعية</button>`:''}</div>
+    ${c.path.length?`<div class="wu-p">${c.path.map((u,i)=>`<div style="margin-right:${i*22}px">${i?'<div class="wu-a" aria-hidden="true">↳</div>':''}<div class="wu-n ${i===c.path.length-1?'me':''}"><span>${esc(u.name)}</span><span class="subtle">${u.self?'هو مدير الوحدة':u.mgr?'المدير: '+esc(u.mgr):'المدير شاغر'}</span></div></div>`).join('')}</div>`:'<div class="wu-w">لسه ما اتحددش مكتبه أو إدارته.</div>'}
+    <div class="subtle">${c.explicit?'التبعية محددة من الأدمن.':`ماشي مع مكتب محافظته (${esc(c.gov||'—')}). لو المحافظة اتغيرت، المكتب بيتغير معاها.`}</div>
+    ${c.gov_diff?`<div class="wu-w" style="margin-top:8px">⚠ تابع لمكتب في محافظة ${esc(c.gov_diff)}، وبياناته مسجلة على محافظة ${esc(c.gov||'—')}.</div>`:''}
+    ${c.cycle&&c.cycle.home_id!==c.home_id?`<div class="wu-w" style="margin-top:8px">📝 في دورة «${esc(c.cycle.title)}» بيتقيّم مع: <strong>${esc(c.cycle.home)}</strong></div>`:''}
+    ${c.log.length?`<details style="margin-top:12px" ${c.log.length<4?'open':''}><summary style="cursor:pointer;font-weight:700">سجل التنقلات (${c.log.length})</summary><div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>التاريخ</th><th>من</th><th>إلى</th><th>السبب</th><th>نفّذ</th></tr></thead><tbody>${c.log.map(l=>`<tr><td class="nums">${esc(l.on)}</td><td>${esc(l.from||'—')}</td><td><strong>${esc(l.to||'—')}</strong></td><td>${esc(l.why)}${l.choice?`<div class="subtle">${l.choice==='move'?'اتنقل في دورة التقييم كمان':'فضل في دورة التقييم عند القديم'}</div>`:''}</td><td>${esc(l.by||'—')}<div class="subtle nums">${esc(new Date(l.at).toLocaleString('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'short',timeStyle:'short'}))}</div></td></tr>`).join('')}</tbody></table></div></details>`:''}</div>`;
+}
+const WP_K={penalty:['خصم','badge-amber'],quality:['خطأ جودة','badge-amber'],dismissal:['فصل من المشروع','badge-danger'],replacement:['استبدال','badge-muted']};
+async function wpLoad(id){
+  let d; try{ d=await callRPC('worker_penalties_v51',{p_id:id}); }catch(e){ d={err:e.message}; }
+  const e=document.getElementById('wpCard'); if(!e||String(state.activeWorkerId)!==String(id)) return; if(d.err){ e.innerHTML=`<h3>⚖️ سجل الجزاءات</h3><div class="subtle">تعذر التحميل: ${esc(d.err)}</div>`; return; }
+  const R=d.rows,sum=R.reduce((s,r)=>s+Number(r.amount||0),0);
+  e.innerHTML=`<h3>⚖️ سجل الجزاءات</h3>${d.banned?'<div style="background:#FBE6E4;border:1px solid #E9A8A2;color:#8C1D18;border-radius:10px;padding:9px 14px;margin-bottom:12px;font-weight:700">⛔ موقوف نهائيًا من المشروعات المستقبلية</div>':''}
+    <div class="kpi-grid" style="grid-template-columns:1fr 1fr;"><div class="kpi-card"><div class="num nums">${fmtNum(sum)}</div><div class="lbl">إجمالي الجزاءات المالية (ج.م)</div></div><div class="kpi-card teal"><div class="num nums">${R.length}</div><div class="lbl">عدد الجزاءات</div></div></div>
+    ${R.length?`<div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>المشروع</th><th>النوع</th><th>السبب</th><th>المبلغ</th><th>الأثر المالي</th><th>سجّله</th></tr></thead><tbody>${R.map(r=>`<tr><td class="nums">${fmtDate(r.on)}</td><td>${esc(r.project||'—')}</td><td><span class="badge ${(WP_K[r.kind]||[])[1]||'badge-muted'}">${esc((WP_K[r.kind]||[r.kind])[0])}</span></td><td>${esc(r.why||'—')}${r.instead?`<div class="subtle">البديل: ${esc(r.instead)}</div>`:''}</td><td class="nums">${Number(r.amount)>0?fmtNum(r.amount):'—'}</td><td>${!(Number(r.amount)>0)?'—':r.money?'مقيّد في حساب المشروع':'<span class="subtle">مسجّل فقط، لم يُخصم تلقائيًا</span>'}</td><td>${esc(r.by||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="subtle">لا توجد جزاءات.</div>'}`;
+}
+async function wuOpen(msg){
+  const c=WU.c; if(!c?.admin) return;
+  try{ WU.tree=await callRPC('worker_unit_tree_v51',{})||[]; }catch(e){ return showToast(e.message,'danger'); }
+  WU.to=null; WU.open=new Set(c.path.map(u=>u.id)); for(const u of WU.tree) if(+u.level===1) WU.open.add(u.id);
+  const td=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Cairo'});
+  showModal('wuModal',`<div class="modal-box modal-xl"><h3>🌳 تعديل التبعية الإدارية</h3>${msg?`<div class="wu-w">${esc(msg)}</div>`:''}
+    <p class="sub">تابع دلوقتي لـ: <strong>${esc(c.path.at(-1)?.name||'غير محدد')}</strong></p>
+    ${c.manages?`<div class="wu-w">⚠ الموظف ده مدير «${esc(c.manages)}». عيّن مدير بديل من «تقييم العاملين» ← «الهيكل والمديرون» الأول، وبعدها انقله.</div>`:''}
+    <div class="field"><label for="wuQ">ابحث عن المكتب أو الإدارة</label><input id="wuQ" class="input" placeholder="مثال: سوهاج" oninput="wuTree()"></div>
+    <div id="wuT" style="max-height:34vh;overflow:auto;border:1px solid #D5DFE9;border-radius:10px;padding:8px"></div>
+    <p class="sub" style="margin:10px 0" aria-live="polite">هيتنقل إلى: <strong id="wuTo">اختر من الشجرة</strong></p>
+    <div class="grid cols-2"><div class="field"><label for="wuD">تاريخ النقل *</label><input id="wuD" type="date" class="input" value="${td}" max="${td}"></div><div class="field"><label for="wuR">السبب *</label><input id="wuR" class="input" placeholder="مثال: قرار نقل رقم ..."></div></div>
+    <div id="wuC"></div>
+    <div class="flex-end" style="margin-top:12px"><button class="btn btn-outline" onclick="closeModal('wuModal')">إلغاء</button><button class="btn btn-primary" id="wuOk" onclick="wuSave()" ${c.manages?'disabled':''}>تنفيذ النقل</button></div></div>`); wuTree();
+}
+function wuTree(){
+  const e=document.getElementById('wuT'); if(!e) return; const q=wuNm(document.getElementById('wuQ').value),K=new Map(); for(const u of WU.tree) K.set(u.parent_id||'',[...(K.get(u.parent_id||'')||[]),u]);
+  const hit=u=>!q||wuNm(u.name).includes(q)||(K.get(u.id)||[]).some(hit),cur=WU.c.home_id;
+  const node=(u,d)=>{ if(!hit(u)) return ''; const L=K.get(u.id)||[],op=!!q||WU.open.has(u.id),me=u.id===cur,on=u.id===WU.to;
+    return `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;margin-right:${d*22}px">${L.length?`<button type="button" class="btn btn-outline btn-sm" style="min-width:34px;padding:2px 6px" aria-expanded="${op}" aria-label="${op?'اقفل':'افتح'} ${esc(u.name)}" onclick="wuTog(${jsa(u.id)})">${op?'−':'+'}</button>`:'<span style="min-width:34px"></span>'}<button type="button" ${me?'disabled':''} aria-pressed="${on}" onclick="wuPick(${jsa(u.id)})" style="flex:1;text-align:right;border:1px solid ${on?'#0D55A3':'transparent'};border-radius:8px;padding:6px 10px;font:inherit;cursor:${me?'default':'pointer'};background:${on?'#0D55A3':me?'#E3F4EA':'transparent'};color:${on?'#fff':me?'#125C3B':'#0B2545'};font-weight:${on||me?700:400}">${esc(u.name)}${me?' (مكانه الحالي)':''} <span style="font-size:12px;opacity:.85">${u.mgr?'· '+esc(u.mgr):'· شاغر'}</span></button></div>${op?L.map(x=>node(x,d+1)).join(''):''}`; };
+  e.innerHTML=(K.get('')||[]).map(u=>node(u,0)).join('')||'<div class="subtle">مفيش وحدة بالاسم ده</div>';
+}
+function wuTog(id){ WU.open.has(id)?WU.open.delete(id):WU.open.add(id); wuTree(); }
+function wuPick(id){
+  WU.to=id; wuTree(); const u=WU.tree.find(x=>x.id===id),y=WU.c.cycle,b=document.getElementById('wuC'); document.getElementById('wuTo').textContent=u.name;
+  b.innerHTML=y&&y.home_id!==id?`<fieldset style="border:1px solid #E8C87A;background:#FBF2E1;border-radius:10px;padding:10px 14px;margin-bottom:12px"><legend style="font-weight:700;padding:0 6px">📝 دورة «${esc(y.title)}» مفتوحة، يتقيّم فين؟</legend>
+    <label style="display:block;margin:6px 0"><input type="radio" name="wuY" value="stay" checked style="width:16px;height:16px;min-height:0"> يفضل في الدورة دي عند <strong>${esc(y.home)}</strong></label>
+    <label style="display:block;margin:6px 0"><input type="radio" name="wuY" value="move" style="width:16px;height:16px;min-height:0"> يتنقل دلوقتي إلى <strong>${esc(u.name)}</strong>${y.rated?' <span style="color:#B3261E">(تقييمه الحالي هيتمسح ويتقيّم من الأول)</span>':''}</label></fieldset>`:'';
+}
+async function wuSave(){
+  const u=WU.tree.find(x=>x.id===WU.to),d=document.getElementById('wuD').value,r=document.getElementById('wuR').value.trim(),y=document.querySelector('input[name=wuY]:checked')?.value||null,b=document.getElementById('wuOk');
+  if(!u) return showToast('اختر المكتب أو الإدارة من الشجرة','danger'); if(!d) return showToast('حدد تاريخ النقل','danger'); if(r.length<5) return showToast('سبب النقل مطلوب (5 أحرف على الأقل)','danger');
+  b.disabled=true;
+  try{ const x=await callRPC('worker_unit_move_v51',{p_id:WU.id,p_unit:u.id,p_date:d,p_reason:r,p_cycle:y}); closeModal('wuModal'); showToast(`✅ اتنقل إلى ${u.name}${x.cycle_moved?'، وفي دورة التقييم كمان':''}`,'success'); await wuLoad(WU.id); }
+  catch(e){ showToast(e.message,'danger'); b.disabled=false; }
+}
+/* after the governorate changes: ask the admin for the new unit when the person does not simply follow his governorate */
+async function wuAfterGov(id){
+  if(profile?.role!=='admin') return; const c=await callRPC('worker_unit_card_v51',{p_id:id}).catch(()=>null); if(!c?.in||(!c.explicit&&(!c.cycle||c.cycle.home_id===c.home_id))) return;
+  WU.c=c; WU.id=id; if(!c.explicit) return showToast(`مكتبه بقى ${c.path.at(-1)?.name||''}، وفي دورة «${c.cycle.title}» فاضل عند ${c.cycle.home}`,'success');
+  await wuOpen(`المحافظة اتغيرت إلى ${c.gov}. تبعيته لسه على القديم، فاختر إدارته الجديدة، أو اقفل لو هتفضل زي ما هي.`);
+}
 async function renderWorkerDetail(){
   if(!canViewWorkers()) return showError('content', 'غير مصرح لك بعرض بيانات المشتغل');
   setBreadcrumb([
@@ -5969,6 +6035,8 @@ async function renderWorkerDetail(){
         </div>
       </div>
       
+      ${(queueMicrotask(()=>wuLoad(w.id)), '<div id="wuCard"></div>')}
+
       ${renderWorkerMediaCard(w.id, mediaMap)}
 
       ${canManageWorkerPortal() ? (queueMicrotask(()=>loadWorkerPortalCard(w.id)), `<div class="card" id="workerPortalCard"><h3>🔑 حساب بوابة المشتغل</h3><div class="subtle"><span class="spinner"></span> جارِ التحميل...</div></div>`) : ''}
@@ -6049,6 +6117,7 @@ async function renderWorkerDetail(){
           </table>
         `}
       </div>
+      ${canViewWorkerFinance()?(queueMicrotask(()=>wpLoad(w.id)),'<div class="card" id="wpCard"><h3>⚖️ سجل الجزاءات</h3><div class="subtle"><span class="spinner"></span> جارِ التحميل...</div></div>'):''}
     `;
   } catch(err) {
     showError('content', err.message);
@@ -10838,7 +10907,7 @@ async function approveTransferInList(individualId){
     await callRPC('approve_transfer_request', { p_individual_id: individualId });
     showToast('✅ تم قبول طلب النقل', 'success');
     await refreshPendingCounts();
-    renderAdminTransferRequests();
+    renderAdminTransferRequests(); wuAfterGov(individualId);
   } catch(err) {
     showToast(err.message, 'danger');
   }
@@ -12156,7 +12225,7 @@ async function submitTransfer(workerId){
     });
     closeModal('transferModal');
     showToast(result === 'applied' ? '✅ تم نقل المحافظة مباشرة' : '📤 تم إرسال طلب النقل للأدمن', 'success');
-    route();
+    route(); if(result === 'applied') wuAfterGov(workerId);
   } catch(err) {
     showToast(err.message, 'danger');
   }
@@ -32867,7 +32936,7 @@ async function approveTransfer(workerId){
  if(profile.role!=='admin')return showToast('للمشرف العام فقط','danger');
  if(!confirm('الموافقة على نقل المحافظة؟'))return;
  try{await c120Rpc('c120_decide_request',{p_kind:'transfer',p_id:workerId,p_approve:true,p_note:null});
-  showToast('تم اعتماد النقل','success');route();
+  showToast('تم اعتماد النقل','success');route();wuAfterGov(workerId);
  }catch(e){showToast(e.message,'danger');}
 }
 async function rejectTransfer(workerId){
@@ -33953,7 +34022,7 @@ function evSubmit(unit){
 }
 async function evLog(id,name){
   try{
-    const L=await callRPC('eval_row_log_v33',{p_row:id}),A={set:'تقييم',change:'تعديل',submit:'رفع',add:'إضافة للدورة',return:'إرجاع',final:'اعتماد نهائي',direct:'اعتماد نهائي مباشر',adjust:'تعديل مكافأة',pay:'مكافأة'};
+    const L=await callRPC('eval_row_log_v33',{p_row:id}),A={set:'تقييم',change:'تعديل',submit:'رفع',add:'إضافة للدورة',move:'نقل تبعية',return:'إرجاع',final:'اعتماد نهائي',direct:'اعتماد نهائي مباشر',adjust:'تعديل مكافأة',pay:'مكافأة'};
     const d=x=>!x?'':'p' in x?[Number(x.e)?`إضافي ${fmtNum(x.e)}`:'',x.p?'':'لا يُصرف له',x.n||''].filter(Boolean).join(' · ')||'—':'e' in x?[x.k==='amount'?`مبلغ ${fmtNum(x.v)}`:x.k==='coef'?`معامل ${x.v}`:'حسب الجدول',Number(x.e)?`إضافي ${fmtNum(x.e)}`:''].filter(Boolean).join(' + '):evAnsTxt(x.g,x.w,x);
     showModal('evLogModal',`<div class="modal-box modal-xl"><h3>سجل تقييم — ${esc(name)}</h3>${L.length?`<div class="table-wrap"><table><thead><tr><th>الوقت</th><th>الإجراء</th><th>بواسطة</th><th>من</th><th>إلى</th><th>السبب</th></tr></thead><tbody>
       ${L.map(x=>`<tr><td class="nums">${esc(new Date(x.at).toLocaleString('ar-EG'))}</td><td>${A[x.action]||esc(x.action)}</td><td>${esc(x.by||'—')}<div class="subtle">${esc(x.unit||'')}</div></td><td>${esc(d(x.old))}</td><td>${esc(d(x.new))}</td><td>${esc(x.reason||'')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="sub">لا توجد حركات بعد.</p>'}
@@ -34246,7 +34315,7 @@ function evPeople(id){
   const u=EV.S.units.find(x=>x.id===id)||{name:'موظفون محتاجون تحديد المكتب'};
   showModal('evPplModal',`<div class="modal-box modal-xl"><h3>${esc(u.name)}</h3><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><input id="evPq" class="input" style="max-width:260px" placeholder="بحث بالاسم أو المحافظة" oninput="evPplFilter()"><label><input type="checkbox" style="width:16px;height:16px;min-height:0" onchange="for(const r of document.querySelectorAll('.evPr')) if(!r.hidden) r.querySelector('.evMv').checked=this.checked;evPplCount()"> تحديد الظاهر</label><strong>المحدد: <span id="evPn">0</span></strong></div>
     <div class="table-wrap" style="max-height:48vh;overflow:auto"><table><thead><tr><th></th><th>الاسم</th><th>المحافظة</th><th>الفئة</th><th>الوظيفة</th></tr></thead><tbody>${EV.S.people.filter(p=>(p.unit_id||null)===id).map(p=>`<tr class="evPr" data-q="${esc(p.name+' '+(p.gov||''))}"><td><input type="checkbox" class="evMv" style="width:16px;height:16px;min-height:0" value="${esc(p.id)}" aria-label="نقل ${esc(p.name)}" onchange="evPplCount()"></td><td>${esc(p.name)}${p.moved?' <span class="badge badge-muted">منقول</span>':''}</td><td>${esc(p.gov||'—')}</td><td>${EV_K[p.cat]}</td><td>${esc(evJob(p.job)||'—')}</td></tr>`).join('')}</tbody></table></div>
-    <div class="field"><label for="evMvTo">نقل المحدد إلى (للتقييم فقط، من غير تغيير بياناته في المنصة)</label><select id="evMvTo" class="input">${id?'<option value="">مكتبه الأصلي حسب محافظته</option>':'<option value="">— اختر المكتب أو الإدارة —</option>'}${evUnitOpts(x=>x.id!==id)}</select></div>
+    <div class="field"><label for="evMvTo">نقل المحدد إلى (بيتسجل في سجل تنقلات كل موظف)</label><select id="evMvTo" class="input">${id?'<option value="">مكتبه الأصلي حسب محافظته</option>':'<option value="">— اختر المكتب أو الإدارة —</option>'}${evUnitOpts(x=>x.id!==id)}</select></div>
     <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('evPplModal')">إغلاق</button><button class="btn btn-primary" onclick="evMove(${id?'false':'true'})">نقل</button></div></div>`);
 }
 function evPplFilter(){ const q=document.getElementById('evPq').value.trim(); for(const r of document.querySelectorAll('.evPr')) r.hidden=!!q&&!r.dataset.q.includes(q); }
