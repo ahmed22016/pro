@@ -3146,7 +3146,7 @@ function canExportFrame(){ return !c1202Restricted() || ['region','office'].incl
 function canExportWorkers(){ return ['admin','project_manager'].includes(profile?.role); }
 function canExportAssignmentRoster(){ return ['admin','project_manager','region','office'].includes(profile?.role); }
 function canViewWorkerAssignments(){ return ['admin','project_manager','region','office','followup'].includes(profile?.role); }
-function canViewWorkerFinance(){ return ['admin','project_manager','region','followup'].includes(profile?.role); }
+function canViewWorkerFinance(){ return ['admin','project_manager','followup'].includes(profile?.role); }
 function canUploadWorkerMedia(){ return ['admin','region','office'].includes(profile?.role); }
 
 const WORKER_MEDIA_DEFS = [
@@ -5969,7 +5969,7 @@ async function renderWorkerDetail(){
               🔗 تسكين
             </button>
           ` : ''}
-          ${['admin','region','project_manager'].includes(profile.role) && w.current_project_id ? `
+          ${['admin','project_manager'].includes(profile.role) && w.current_project_id ? `
             <button class="btn btn-outline btn-sm" onclick="openDisciplineModal(${jsa(w.id)},${jsq(w.full_name)},${jsa(w.current_project_id)},${jsq(w.current_project_name||'')})">
               ⚖️ إجراء تأديبي
             </button>
