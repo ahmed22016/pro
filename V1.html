@@ -33967,7 +33967,7 @@ function evBars(){
   const a=document.getElementById('evAct'),h=document.getElementById('evChips'); if(!a||!h) return;
   const c=evCycle(),mine=EV.rows.filter(r=>r.mine);
   evMix(); a.innerHTML=c.status==='open'?evActions(c,mine):'';
-  const I=evInF(); document.getElementById('evOB').innerHTML=evOfficeBar();
+  const I=evInF(),oo=EV.f.o&&(EV.home.admin||EV.home.head)?EV.rows.filter(r=>r.home_id===EV.f.o&&evCanOpen(r)):[]; document.getElementById('evOB').innerHTML=evOfficeBar()+(oo.length?` <button class="btn btn-outline btn-sm" onclick="evOpenLower(EV.rows.filter(r=>r.home_id===EV.f.o))">🔓 فتح ${esc(oo[0].home)} كله (${oo.length})</button>`:'');
   h.innerHTML=[['','الكل',I.length],...Object.entries(EV_F).map(([k,[l,f]])=>[k,l,I.filter(f).length]).filter(x=>x[2]||x[0]===EV.f.st)].map(([k,l,x])=>`<button type="button" class="btn btn-sm ${EV.f.st===k?'btn-primary':'btn-outline'}" aria-pressed="${EV.f.st===k}" onclick="EV.f.st='${k}';EV.page=0;evTable()">${l} ${x}</button>`).join('');
 }
 /* For the sector head: who still holds files. */
@@ -33979,7 +33979,7 @@ function evWho(c){
 const evLocked=()=>EV.home.admin||EV.home.head?0:EV.rows.filter(r=>!r.mine&&!r.self&&r.grade).length;
 function evActions(c,mine){
   const units=[...EV.home.units.filter(u=>mine.some(r=>r.holder_id===u.id)),...new Map(EV.rows.filter(r=>r.holder_id&&evVacant(r.holder_id)).map(r=>[r.holder_id,{id:r.holder_id,name:r.holder,vacant:1}])).values()];
-  const lk=evLocked(),note=lk?`<div class="notice-box" style="margin-bottom:10px"><strong>🔒 تقييمك مقفول لـ${lk} موظف.</strong> للتعديل اطلب من المستوى الأعلى يرجّعه لك.</div>`:'';
+  const lk=evLocked(),note=lk?`<div class="notice-box" style="margin-bottom:10px"><strong>🔒 تقييمك مقفول لـ${lk} موظف.</strong> للتعديل اطلب من المستوى الأعلى أو المشرف العام يفتحه لك.</div>`:'';
   if(!mine.length&&!EV.home.admin) return note||'<div class="notice-box" style="margin-bottom:10px">لا يوجد موظفون عندك الآن. هيظهروا لما المستوى الأقل يقفل تقييمه.</div>';
   const sel=evPicks()?EV.sel.size:0,k=sel||evTodo().length;
   return note+`<div class="card" style="margin-bottom:10px">
@@ -33987,7 +33987,7 @@ function evActions(c,mine){
       ${k?`<strong>${sel?`للمحدد (${sel})`:`كل اللي لم يُقيَّم في الجدول (${k})`}:</strong>
       <select id="evBG" class="filter-select" aria-label="تقييم جماعي" onchange="EV.bg=this.value"><option value="">التقييم</option>${Object.entries(EV_G).map(([g,l])=>`<option value="${g}" ${EV.bg===g?'selected':''}>${l}</option>`).join('')}</select>
       <button class="btn btn-outline btn-sm" onclick="evBulk()">تطبيق</button>`:''}
-      ${sel&&evChosen(evCanReturn).length?'<button class="btn btn-outline btn-sm" onclick="evReturn()">↩ إرجاع المحدد</button>':''}
+      ${sel&&evChosen(evCanOpen).length?`<button class="btn btn-outline btn-sm" onclick="evOpenLower(evChosen())">🔓 فتح المحدد للمستوى الأقل (${evChosen(evCanOpen).length})</button>`:''}
       ${EV.home.admin?'<span class="subtle">تعديل مركزي: تقدر تعدّل أي موظف عند أي مستوى، والسبب بيتسجل.</span>':''}
       <span style="flex:1"></span>
       ${units.map(u=>`<button class="btn btn-primary btn-sm" onclick="evSubmit(${jsa(u.id)})">${u.id===c.sector_id?'✅ اعتماد نهائي':'🔒 حفظ وقفل التقييم'} — ${esc(u.name)}${u.vacant?' «شاغرة»':''} (${EV.rows.filter(r=>r.holder_id===u.id).length})</button>`).join('')}
@@ -34019,7 +34019,7 @@ function evRowHtml(r){
     <td data-l="1. على رأس العمل؟">${c1}</td><td data-l="2. التقييم" class="${off&&can?'nil':''}">${c2}</td>
     <td data-l="3. الموقف من الأبحاث" class="${stop&&can?'nil':''}">${c3}${seats&&!stop?`<div class="subtle" style="font-size:12px">مسكّن: ${seats}</div>`:''}${odd?`<div style="color:#8A5A00;font-size:12px">⚠ ${odd}</div>`:''}</td>
     <td data-l="السبب أو التفاصيل" class="${c4?'':'nil'}">${c4||'—'}</td>
-    <td><strong style="color:${col}">${st}</strong>${d&&!dis?` ${lack?'':`<button class="btn btn-primary btn-sm" onclick="evTry(${jsa(r.id)})">${evNeedsReason(r)?'✍ اكتب السبب واحفظ':'💾 حفظ'}</button> `}<button class="btn btn-outline btn-sm" onclick="evUndo(${jsa(r.id)})">تراجع</button>${r.grade?'<div class="subtle" style="font-size:12px">الإجابة القديمة لسه محفوظة</div>':''}`:''}${evPicks()||EV.home.head?`<div class="subtle" style="font-size:12px">${r.holder?`عند: ${esc(r.holder)}`:'معتمد'}</div>`:''}${EV.home.admin||EV.home.head||r.mine?`<div style="margin-top:4px"><button class="btn btn-outline btn-sm" onclick="evLog(${jsa(r.id)},${jsa(r.name)})">السجل</button></div>`:''}</td></tr>`;
+    <td><strong style="color:${col}">${st}</strong>${d&&!dis?` ${lack?'':`<button class="btn btn-primary btn-sm" onclick="evTry(${jsa(r.id)})">${evNeedsReason(r)?'✍ اكتب السبب واحفظ':'💾 حفظ'}</button> `}<button class="btn btn-outline btn-sm" onclick="evUndo(${jsa(r.id)})">تراجع</button>${r.grade?'<div class="subtle" style="font-size:12px">الإجابة القديمة لسه محفوظة</div>':''}`:''}${evPicks()||EV.home.head?`<div class="subtle" style="font-size:12px">${r.holder?`عند: ${esc(r.holder)}`:'معتمد'}</div>`:''}${EV.home.admin||EV.home.head||r.mine?`<div style="margin-top:4px"><button class="btn btn-outline btn-sm" onclick="evLog(${jsa(r.id)},${jsa(r.name)})">السجل</button>${evCanOpen(r)?` <button class="btn btn-outline btn-sm" onclick="evOpenLower([EV.rows.find(x=>x.id===${jsa(r.id)})])">🔓 فتح</button>`:''}</div>`:''}</td></tr>`;
 }
 function evDraw(id){ if(EV.f.st==='part'&&!Object.keys(EV.d).length) return evTable(); const e=document.getElementById('evr_'+id),r=EV.rows.find(x=>x.id===id); if(e&&r) e.outerHTML=evRowHtml(r); evBars(); }
 function evUndo(id){ delete EV.d[id]; evDraw(id); }
@@ -34080,9 +34080,17 @@ function evBulk(){
   const ch=rows.filter(evNeedsReason); if(ch.length) return evReason(evWhyTitle(ch[0]),`${rows.length} موظف ← تقييم ${EV_G[g]}`,run);
   if(confirm(`تقييم ${EV_G[g]} لـ${rows.length} موظف${skip?`\n${skip} موظف مش هيتغيروا: محتاجين مراجعة فردية`:''}\nتأكيد؟`)) run(null);
 }
-function evReturn(){
-  const rows=evChosen(r=>r.mine); if(!rows.length) return showToast('حدد الموظفين المطلوب إرجاعهم من اللي عندك','danger');
-  evReason('إرجاع للمستوى الأقل',`${rows.length} موظف`,t=>evDo(()=>callRPC('eval_return_v33',{p_cycle:EV.cycleId,p_ids:rows.map(r=>r.id),p_reason:t}),n=>`✅ تم إرجاع ${n} موظف`));
+/* V55: open again at a lower level, for one employee, the ticked ones or a whole office; also after the final approval */
+const evLow=r=>(r.path||[]).filter(u=>u.level>(r.holder_level||1)&&!evVacant(u.id)).sort((a,b)=>a.level-b.level);
+const evCanOpen=r=>{ const s=evCycle()?.status; return (s==='open'?(EV.home.admin||r.mine)&&!!r.holder_id:s==='approved'&&(EV.home.admin||EV.home.head))&&evLow(r).length>0; };
+function evOpenLower(rows){
+  rows=rows.filter(evCanOpen); if(!rows.length) return showToast('مفيش مستوى أقل يتفتح له','danger');
+  const U=f=>[...new Set(rows.map(r=>f(evLow(r))?.name))],nx=U(l=>l[0]),fs=U(l=>l.at(-1)),two=rows.some(r=>evLow(r).length>1),tx=L=>L.length>3?`${L.length} وحدات`:L.join('، '),ap=evCycle().status==='approved';
+  const rd=(n,v,c,l,s)=>`<label style="display:block;margin:7px 0"><input type="radio" name="${n}" value="${v}" ${c?'checked':''} style="width:16px;height:16px;min-height:0"> <strong>${l}</strong> <span class="subtle">${s}</span></label>`;
+  evReason('🔓 فتح التقييم للمستوى الأقل',rows.length===1?rows[0].name:`${rows.length} موظف`,why=>evDo(()=>callRPC('eval_open_lower_v55',{p_cycle:EV.cycleId,p_ids:rows.map(r=>r.id),p_first:document.querySelector('input[name=evOf]:checked')?.value==='1',p_reset:document.querySelector('input[name=evOr]:checked').value==='1',p_reason:why}).then(x=>{ EV.sel.clear(); return x; }),x=>`✅ اتفتح لـ${x.n} موظف عند ${x.to}`),
+    `${ap?'<div class="notice-box" style="margin-bottom:10px">الدورة معتمدة نهائيًا. هيتفتح المحدد بس، والباقي هيفضل زي ما هو، وبعد التعديل هتحتاج اعتماد نهائي تاني.</div>':''}
+    <fieldset style="border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:10px"><legend style="font-weight:700;padding:0 6px">يتفتح عند مين؟</legend>${two?rd('evOf','0',true,'المستوى الأقل مباشرة',esc(tx(nx)))+rd('evOf','1',false,'أول مستوى (المكتب)',esc(tx(fs))):`<div style="margin:6px 0"><strong>${esc(tx(nx))}</strong></div>`}</fieldset>
+    <fieldset style="border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:12px"><legend style="font-weight:700;padding:0 6px">نوع الفتح</legend>${rd('evOr','0',true,'فتح للتعديل','التقييم الحالي يفضل موجود لحد ما يغيّره')}${rd('evOr','1',false,'إعادة تقييم','التقييم الحالي يتمسح ويقيّمه من الأول (القديم محفوظ في السجل)')}</fieldset>`);
 }
 /* V44: the admin may finish the whole cycle at once, skipping every level, with a written reason */
 function evDirect(){
