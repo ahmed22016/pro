@@ -5479,15 +5479,24 @@ function currentWorkersCount(workers, assignments, projectId, today){
   return ids.size;
 }
 
-/* ===== V57: custom reports on the workers — one item, crosstab, or one item inside another. Counts people, on the rows the user may already see ===== */
+/* ===== V57/V58: custom reports on the workers — one item, crosstab, or one item inside another. Counts people, on the rows the user may already see ===== */
 const RP={D:null,c:null,saved:[],owner:false,cur:null};
 const RP_ST={active:'نشط',pending:'بانتظار الموافقة',inactive:'موقوف',rejected:'مرفوض',archived:'مؤرشف'},RP_ROLE={supervisor:'مشرف',reviewer:'مراجع',researcher:'باحث',coordinator:'منسق'};
 const RP_AGE=['أقل من 25','25 إلى 29','30 إلى 34','35 إلى 39','40 إلى 44','45 إلى 49','50 إلى 54','55 إلى 59','60 فأكثر'];
 const rpTx=v=>String(v??'').replace(/\s+/g,' ').trim(),rpYear=v=>{ const m=/^(19[4-9]\d|20[0-4]\d)$/.exec(rpTx(v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d))); if(!m) return ''; const a=Math.floor(+m[1]/5)*5; return `${a} – ${a+4}`; };
 const rpUniq=L=>[...new Set(L.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
+/* the four field regions, by the governorate code */
+const RP_REG=[['القاهرة الكبرى',['01','14','21']],['الوجه البحري',['02','15','16','17','18','33']],['قناة السويس وسيناء',['03','04','11','12','13','19','34','35']],['الوجه القبلي',['22','23','24','25','26','27','28','29','31','32']],['المقرات المركزية',['100','101','102','103','104']]];
+const rpCode=id=>String(govList.find(g=>Number(g.id)===Number(id))?.code??''),rpRegion=id=>{ const c=rpCode(id); return RP_REG.find(x=>x[1].includes(c))?.[0]||''; };
+/* the staff tree: a worker carries the units above him, from the sector down to his own office */
+const RP_OUT='خارج الجهاز (بدون تبعية)',RP_NOU='بدون تبعية مسجلة',rpUnit=id=>RP.U?.get(id)?.n||(id===RP_OUT||id===RP_NOU?id:'وحدة غير موجودة');
+const rpUp=id=>{ const o=[]; for(let u=RP.U.get(id);u&&o.length<9;u=RP.U.get(u.p)) o.unshift(u.id); return o; };
+const rpLvl=(w,l)=>{ const u=w._up.find(x=>RP.U.get(x)?.l===l); return u?RP.U.get(u).n:RP.U.has(w._up.at(-1))?`${rpUnit(w._up.at(-1))} نفسها`:w._up.at(-1); };
+const rpName=(k,x)=>k==='tree'?rpUnit(x):x;
 /* key: [group, label, value of a worker, fixed order of the items]. An empty value is shown as «غير مسجل» */
 const RP_V={
-  gov:['بيانات المشتغل','المحافظة',w=>w.governorate_name],office:['بيانات المشتغل','المكتب / الإدارة',w=>w._office||(w.contract_type==='external'?'خارج الجهاز':w.status==='active'?'':'غير نشط')],
+  gov:['بيانات المشتغل','المحافظة',w=>w.governorate_name,[]],region:['بيانات المشتغل','الإقليم (حسب المحافظة)',w=>rpRegion(w.governorate_id),RP_REG.map(x=>x[0])],
+  tree:['التبعية الوظيفية','شجرة التبعية (بالمجاميع)',w=>w._up.at(-1)],cad:['التبعية الوظيفية','الإدارة المركزية',w=>rpLvl(w,2),[]],gad:['التبعية الوظيفية','الإدارة العامة',w=>rpLvl(w,3),[]],office:['التبعية الوظيفية','المكتب / الإدارة',w=>rpUnit(w._up.at(-1)),[]],
   gender:['بيانات المشتغل','النوع',w=>({m:'ذكر',f:'أنثى'})[w.gender],['ذكر','أنثى']],age:['بيانات المشتغل','فئة السن',w=>{ const a=nidInfo(w.national_id)?.age; return a==null?'':RP_AGE[a<25?0:a>=60?8:Math.floor(a/5)-4]; },RP_AGE],
   qual:['بيانات المشتغل','المؤهل',w=>rpTx(w.qualification),['أقل من المتوسط','مؤهل متوسط','مؤهل فوق متوسط','مؤهل عالي','دبلوم عالي','ماجستير','دكتوراه']],
   spec:['بيانات المشتغل','التخصص',w=>rpTx(w.specialization)],college:['بيانات المشتغل','الكلية / المعهد',w=>rpTx(w.college)],grad:['بيانات المشتغل','سنة التخرج (كل 5 سنين)',w=>rpYear(w.grad_year)],
@@ -5499,12 +5508,12 @@ const RP_V={
   seated:['المشروعات','التسكين',w=>w._seats.length?'مسكّن':'غير مسكّن',['مسكّن','غير مسكّن']],proj:['المشروعات','المشروع الحالي',w=>rpUniq(w._seats.map(a=>a.projects?.name)).join(' + ')||'غير مسكّن'],
   role:['المشروعات','الدور في المشروع',w=>rpUniq(w._seats.map(a=>RP_ROLE[a.role]||a.role)).join(' + ')||'غير مسكّن'],nproj:['المشروعات','عدد المشروعات',w=>['بدون مشروع','مشروع واحد','مشروعين'][Math.min(2,rpUniq(w._seats.map(a=>a.project_id)).length)],['بدون مشروع','مشروع واحد','مشروعين']]
 };
-const RP_NIL='غير مسجل',RP_CUT=25,RP_CCUT=10,RP_M={n:'العدد فقط',r:'العدد و٪ من الصف',c:'العدد و٪ من العمود',t:'العدد و٪ من الإجمالي'};
-const RP_DEF=()=>({r:'qual',c:'type',m:'r',s:'fix',f:[{k:'status',v:['نشط']}],all:false,ch:true});
-const RP_READY=[['المؤهل × الارتباط بالعمل',{r:'qual',c:'type',m:'r'}],['فئة السن × النوع',{r:'age',c:'gender',m:'c'}],['المحافظة × التسكين',{r:'gov',c:'seated',m:'r'}],['مؤهلات غير المسكّنين',{r:'qual',c:'',m:'t',f:[{k:'status',v:['نشط']},{k:'seated',v:['غير مسكّن']}]}],['المشروع × الدور',{r:'proj',c:'role',m:'n'}]];
+const RP_NIL='غير مسجل',RP_CUT=25,RP_CCUT=40,RP_M={n:'العدد فقط',r:'العدد و٪ من الصف',c:'العدد و٪ من العمود',t:'العدد و٪ من الإجمالي'};
+const RP_DEF=()=>({r:'qual',c:'type',m:'r',s:'fix',f:[{k:'status',v:['نشط']}],top:false,ch:true});
+const RP_READY=[['المؤهل × الارتباط بالعمل',{r:'qual',c:'type',m:'r'}],['فئة السن × النوع',{r:'age',c:'gender',m:'c'}],['المحافظة × التسكين',{r:'gov',c:'seated',m:'r'}],['مؤهلات غير المسكّنين',{r:'qual',c:'',m:'t',f:[{k:'status',v:['نشط']},{k:'seated',v:['غير مسكّن']}]}],['المشروع × الدور',{r:'proj',c:'role',m:'n'}],['شجرة التبعية × الارتباط',{r:'tree',c:'type',m:'n'}]];
 /* whatever was saved is checked against the known items before use */
 function rpClean(x){
-  const d=RP_DEF(),o=x&&typeof x==='object'?x:{}; return {r:RP_V[o.r]?o.r:d.r,c:RP_V[o.c]&&o.c!==o.r?o.c:'',m:RP_M[o.m]?o.m:'n',s:['fix','big','small'].includes(o.s)?o.s:'fix',all:o.all===true,ch:o.ch!==false,
+  const d=RP_DEF(),o=x&&typeof x==='object'?x:{}; return {r:RP_V[o.r]?o.r:d.r,c:RP_V[o.c]&&o.c!==o.r&&o.c!=='tree'?o.c:'',m:RP_M[o.m]?o.m:'n',s:['fix','big','small'].includes(o.s)?o.s:'fix',top:o.top===true,ch:o.ch!==false,
     f:(Array.isArray(o.f)?o.f:[]).filter(z=>RP_V[z?.k]&&Array.isArray(z.v)).slice(0,8).map(z=>({k:z.k,v:z.v.map(String)}))};
 }
 function openWorkerReports(){ state.tab='worker-reports'; route(); }
@@ -5512,24 +5521,28 @@ async function renderWorkerReports(){
   if(!canViewWorkers()) return showError('content','غير مصرح لك بالوصول إلى تقارير المشتغلين');
   setBreadcrumb([{label:'المشتغلون',action:'goToWorkers()'},{label:'تقارير المشتغلين'}]); showLoading('content','جارِ تجهيز بيانات التقارير...');
   const uid=profile.id,[W,J,S,O,L]=await Promise.all([fetchAllPagedV11(o=>visibleWorkerQuery(sb.from('v_workers_registry').select('*',o)).order('id')),jobFetchFields(),
-    fetchAllPagedV11(o=>sb.from('assignments').select('id,individual_id,project_id,role,projects!inner(name,status)',o).eq('status','active').eq('projects.status','active').order('id')),callRPC('worker_offices_v57',{}),callRPC('worker_report_list_v57',{})]);
+    fetchAllPagedV11(o=>sb.from('assignments').select('id,individual_id,project_id,role,projects!inner(name,status)',o).eq('status','active').eq('projects.status','active').order('id')),callRPC('worker_units_v58',{}),callRPC('worker_report_list_v57',{})]);
   if(W.error) throw W.error; if(S.error) throw S.error; if(profile?.id!==uid||state.tab!=='worker-reports') return;
   const m=new Map(); for(const a of S.data) m.set(a.individual_id,[...(m.get(a.individual_id)||[]),a]);
-  RP.D=W.data.map(w=>{ const x={...w,...(J.get(String(w.id))||{}),_seats:m.get(w.id)||[],_office:O?.[w.id]},v={}; for(const k in RP_V) v[k]=rpTx(RP_V[k][2](x))||RP_NIL; return {id:w.id,name:w.full_name,phone:w.phone,v}; });
+  RP.U=new Map(O.units.map(u=>[u.id,{...u,k:[]}])); RP.O=[]; for(const u of RP.U.values()) RP.U.get(u.p)?.k.push(u.id); const walk=(id,d)=>{ RP.O.push([id,d]); RP.U.get(id).k.forEach(x=>walk(x,d+1)); }; for(const u of RP.U.values()) if(!RP.U.has(u.p)) walk(u.id,0);
+  const names=l=>RP.O.map(x=>RP.U.get(x[0])).filter(u=>!l||u.l===l).map(u=>u.n); RP_V.gov[3]=[...govList].sort((a,b)=>Number(a.code)-Number(b.code)).map(g=>rpTx(g.name)); RP_V.cad[3]=names(2); RP_V.gad[3]=names(3); RP_V.office[3]=names();
+  RP.D=W.data.map(w=>{ const x={...w,...(J.get(String(w.id))||{}),_seats:m.get(w.id)||[],_up:O.staff[w.id]?rpUp(O.staff[w.id]):[w.contract_type==='external'?RP_OUT:RP_NOU]},v={}; for(const k in RP_V) v[k]=rpTx(RP_V[k][2](x))||RP_NIL; return {id:w.id,name:w.full_name,phone:w.phone,v,up:x._up}; });
   RP.saved=L.rows; RP.owner=L.owner; RP.uid!==uid&&(RP.c=null,RP.cur=null); RP.uid=uid; RP.c=RP.c||RP_DEF(); rpDraw();
 }
-const rpOpt=(sel,none)=>(none?`<option value="">${none}</option>`:'')+Object.entries(Object.groupBy?Object.groupBy(Object.keys(RP_V),k=>RP_V[k][0]):Object.keys(RP_V).reduce((o,k)=>((o[RP_V[k][0]]=o[RP_V[k][0]]||[]).push(k),o),{})).map(([g,K])=>`<optgroup label="${g}">${K.map(k=>`<option value="${k}" ${k===sel?'selected':''}>${RP_V[k][1]}</option>`).join('')}</optgroup>`).join('');
+const rpOpt=(sel,none,skip)=>(none?`<option value="">${none}</option>`:'')+Object.entries(Object.keys(RP_V).filter(k=>k!==skip).reduce((o,k)=>((o[RP_V[k][0]]=o[RP_V[k][0]]||[]).push(k),o),{})).map(([g,K])=>`<optgroup label="${g}">${K.map(k=>`<option value="${k}" ${k===sel?'selected':''}>${RP_V[k][1]}</option>`).join('')}</optgroup>`).join('');
 /* the items of one variable: the fixed order first, then by the alphabet, «غير مسجل» last */
 function rpItems(k,L){ const n=new Map(); for(const w of L) n.set(w.v[k],(n.get(w.v[k])||0)+1); const o=RP_V[k][3]||[],p=x=>x===RP_NIL?1e6:o.includes(x)?o.indexOf(x):1e5; return [...n].sort((a,b)=>p(a[0])-p(b[0])||a[0].localeCompare(b[0],'ar',{numeric:true})); }
-const rpRows=()=>RP.D.filter(w=>RP.c.f.every(f=>!f.v.length||f.v.includes(w.v[f.k])));
+const rpRows=()=>RP.D.filter(w=>RP.c.f.every(f=>!f.v.length||(f.k==='tree'?w.up.some(u=>f.v.includes(u)):f.v.includes(w.v[f.k]))));
 function rpCalc(){
   const c=RP.c,L=rpRows(),cut=(I,n)=>{ if(I.length<=n+1) return {I:I.map(x=>x[0]),rest:null}; const top=[...I].filter(x=>x[0]!==RP_NIL).sort((a,b)=>b[1]-a[1]).slice(0,n).map(x=>x[0]),s=new Set(top); return {I:I.map(x=>x[0]).filter(x=>s.has(x)),rest:I.length-n}; };
-  let RI=rpItems(c.r,L); if(c.s!=='fix') RI.sort((a,b)=>(c.s==='big'?b[1]-a[1]:a[1]-b[1])); const R=c.all?{I:RI.map(x=>x[0]),rest:null}:cut(RI,RP_CUT),C=c.c?cut(rpItems(c.c,L),RP_CCUT):{I:[],rest:null};
-  const rn=[...R.I,...(R.rest?[`باقي البنود (${R.rest})`]:[])],cn=[...C.I,...(C.rest?[`باقي البنود (${C.rest})`]:[])],ri=new Map(R.I.map((x,i)=>[x,i])),ci=new Map(C.I.map((x,i)=>[x,i]));
-  const M=rn.map(()=>(c.c?cn:['']).map(()=>[])); for(const w of L) M[ri.get(w.v[c.r])??R.I.length][c.c?(ci.get(w.v[c.c])??C.I.length):0].push(w);
-  const N=M.map(r=>r.map(x=>x.length)),rs=N.map(r=>r.reduce((a,b)=>a+b,0)),cs=(c.c?cn:['']).map((_,j)=>N.reduce((a,r)=>a+r[j],0)); return RP.t={rn,cn,M,N,rs,cs,T:L.length,rest:R.rest,L};
+  const C=c.c?cut(rpItems(c.c,L),RP_CCUT):{I:[],rest:null},cn=[...C.I,...(C.rest?[`باقي البنود (${C.rest})`]:[])],ci=new Map(C.I.map((x,i)=>[x,i])),W=cn.length||1,tree=c.r==='tree',col=w=>c.c?(ci.get(w.v[c.c])??C.I.length):0;
+  let key,R={rest:null},dep=[],big=false; if(tree){ const has=new Set(L.flatMap(w=>w.up)); key=RP.O.filter(x=>has.has(x[0])); dep=key.map(x=>x[1]); key=key.map(x=>x[0]); for(const x of [RP_OUT,RP_NOU]) if(has.has(x)){ key.push(x); dep.push(0); } }   // every unit counts all who are under it
+  else{ let RI=rpItems(c.r,L); big=RI.length>RP_CUT+1; if(c.s!=='fix') RI.sort((a,b)=>(c.s==='big'?b[1]-a[1]:a[1]-b[1])); R=c.top?cut(RI,RP_CUT):{I:RI.map(x=>x[0]),rest:null}; key=R.I; }
+  const rn=[...key.map(x=>rpName(c.r,x)),...(R.rest?[`باقي البنود (${R.rest})`]:[])],ri=new Map(key.map((x,i)=>[x,i])),M=rn.map(()=>Array.from({length:W},()=>[])),CM=Array.from({length:W},()=>[]);
+  for(const w of L){ const j=col(w); CM[j].push(w); for(const k of tree?w.up:[w.v[c.r]]) M[ri.get(k)??key.length][j].push(w); }
+  const N=M.map(r=>r.map(x=>x.length)),rs=N.map(r=>r.reduce((a,b)=>a+b,0)),cs=CM.map(x=>x.length); return RP.t={rn,cn,M,CM,N,rs,cs,T:L.length,rest:R.rest,big,dep,tree,L};
 }
-const rpTitle=()=>{ const c=RP.c; return `${RP_V[c.r][1]}${c.c?` × ${RP_V[c.c][1]}`:''}`; },rpSub=()=>RP.c.f.filter(f=>f.v.length).map(f=>`${RP_V[f.k][1]}: ${f.v.join('، ')}`).join(' · ')||'كل المشتغلين بدون فلتر';
+const rpTitle=()=>{ const c=RP.c; return `${RP_V[c.r][1]}${c.c?` × ${RP_V[c.c][1]}`:''}`; },rpSub=()=>RP.c.f.filter(f=>f.v.length).map(f=>`${RP_V[f.k][1]}: ${f.v.length>6?`${f.v.slice(0,6).map(x=>rpName(f.k,x)).join('، ')} و${f.v.length-6} كمان`:f.v.map(x=>rpName(f.k,x)).join('، ')}`).join(' · ')||'كل المشتغلين بدون فلتر';
 const rpPct=(n,i,j)=>{ const t=RP.t,m=RP.c.m,d=m==='r'?(i<0?t.T:t.rs[i]):m==='c'?(j<0?t.T:t.cs[j]):t.T; return d?100*n/d:0; };
 const RP_COL=['#0D55A3','#1E8F7A','#D9902F','#8A5FC0','#C64A56','#5B7F2B','#2AA3C7','#A3557A','#6B7785','#B8860B','#9AA7B5'];
 function rpDraw(){
@@ -5548,10 +5561,10 @@ function rpDraw(){
       <div class="rp-b"><button class="btn btn-primary" onclick="rpSave()">💾 حفظ التقرير</button>${cur?.mine?`<button class="btn btn-outline" onclick="rpDelete()">حذف</button>`:''}</div></div></div>
   <div class="card"><div class="rp-g">
       <label><span>الصفوف (البيان الأول)</span><select id="rpR" onchange="rpSet('r',this.value)">${rpOpt(c.r)}</select></label>
-      <label><span>الأعمدة (البيان الثاني)</span><select id="rpC" onchange="rpSet('c',this.value)">${rpOpt(c.c,'بدون (بيان واحد)')}</select></label>
+      <label><span>الأعمدة (البيان الثاني)</span><select id="rpC" onchange="rpSet('c',this.value)">${rpOpt(c.c,'بدون (بيان واحد)','tree')}</select></label>
       <label><span>يظهر في الجدول</span><select id="rpM" onchange="rpSet('m',this.value)">${Object.entries(RP_M).map(([k,l])=>`<option value="${k}" ${k===c.m?'selected':''}>${l}</option>`).join('')}</select></label>
-      <label><span>ترتيب الصفوف</span><select id="rpS" onchange="rpSet('s',this.value)">${[['fix','الترتيب الطبيعي'],['big','الأكبر الأول'],['small','الأصغر الأول']].map(([k,l])=>`<option value="${k}" ${k===c.s?'selected':''}>${l}</option>`).join('')}</select></label></div>
-    <div style="border-top:1px solid #e3ebf3;margin-top:14px;padding-top:12px"><span class="rp-l">الفلاتر</span><div class="rp-b">${c.f.map((f,i)=>`<span class="rp-b" style="gap:0;border:1px solid #9DBAD6;border-radius:9px;background:#eaf3fc"><button class="btn btn-sm" style="border:0;background:none;color:#0B4482" onclick="rpFilter(${i})"><strong>${RP_V[f.k][1]}:</strong> ${esc(f.v.length?f.v.slice(0,3).join('، ')+(f.v.length>3?` و${f.v.length-3} كمان`:''):'الكل')}</button><button class="btn btn-sm" style="border:0;background:none;color:#B3261E" aria-label="حذف فلتر ${RP_V[f.k][1]}" onclick="RP.c.f.splice(${i},1);rpDraw()">✕</button></span>`).join('')}
+      <label><span>ترتيب الصفوف</span><select id="rpS" onchange="rpSet('s',this.value)">${[['fix',c.r==='gov'?'بكود المحافظة':c.r==='tree'?'بالهيكل':'الترتيب الطبيعي'],['big','الأكبر الأول'],['small','الأصغر الأول']].map(([k,l])=>`<option value="${k}" ${k===c.s?'selected':''}>${l}</option>`).join('')}</select></label></div>
+    <div style="border-top:1px solid #e3ebf3;margin-top:14px;padding-top:12px"><span class="rp-l">الفلاتر</span><div class="rp-b">${c.f.map((f,i)=>`<span class="rp-b" style="gap:0;border:1px solid #9DBAD6;border-radius:9px;background:#eaf3fc"><button class="btn btn-sm" style="border:0;background:none;color:#0B4482" onclick="rpFilter(${i})"><strong>${RP_V[f.k][1]}:</strong> ${esc(f.v.length?f.v.slice(0,3).map(x=>rpName(f.k,x)).join('، ')+(f.v.length>3?` و${f.v.length-3} كمان`:''):'الكل')}</button><button class="btn btn-sm" style="border:0;background:none;color:#B3261E" aria-label="حذف فلتر ${RP_V[f.k][1]}" onclick="RP.c.f.splice(${i},1);rpDraw()">✕</button></span>`).join('')}
       ${c.f.length<8?`<select id="rpAdd" class="filter-select" style="margin:0" aria-label="إضافة فلتر" onchange="rpAddFilter(this.value)">${rpOpt('','+ إضافة فلتر على بيان')}</select>`:''}</div></div></div>
   <div class="card" id="rpOut"></div>`;
   rpPaint();
@@ -5562,29 +5575,41 @@ function rpPaint(){
   e.innerHTML=`<div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:10px"><div><h3 style="margin:0" id="rpTi">${esc(rpTitle())}</h3><div class="subtle" style="margin-top:3px">${esc(rpSub())} — <strong>${t.T}</strong> مشتغل</div></div>
     <div class="rp-b">${canExportWorkerRegistry()?'<button class="btn btn-outline btn-sm" onclick="rpExcel()">⬇ Excel</button>':''}<button class="btn btn-outline btn-sm" onclick="rpPrint()">🖨 طباعة</button></div></div>
     ${t.T?`<div class="table-wrap"><table class="rp-t"><thead><tr><th>${esc(RP_V[c.r][1])}</th>${two?t.cn.map(x=>`<th>${esc(x)}</th>`).join('')+'<th>الإجمالي</th>':'<th>العدد</th>'}</tr></thead>
-      <tbody>${t.rn.map((x,i)=>`<tr><td><strong>${esc(x)}</strong></td>${two?t.N[i].map((n,j)=>td(n,i,j)).join('')+td(t.rs[i],i,-1,'tt'):td(t.rs[i],i,-1)}</tr>`).join('')}
+      <tbody>${t.rn.map((x,i)=>`<tr><td ${t.tree?`style="padding-inline-start:${12+t.dep[i]*22}px"`:''}>${t.tree&&t.dep[i]===3?esc(x):`<strong>${esc(x)}</strong>`}</td>${two?t.N[i].map((n,j)=>td(n,i,j)).join('')+td(t.rs[i],i,-1,'tt'):td(t.rs[i],i,-1)}</tr>`).join('')}
       <tr class="tt"><td class="tt">الإجمالي</td>${two?t.cs.map((n,j)=>td(n,-1,j,'tt')).join(''):''}${td(t.T,-1,-1,'tt')}</tr></tbody></table></div>
-      <div class="rp-b" style="margin-top:10px"><span class="subtle">دوس على أي رقم يفتح لك الأسماء.</span>${t.rest||c.all?`<button class="link-btn" onclick="rpSet('all',${!c.all})">${c.all?'عرض أكبر 25 بند بس':`عرض كل البنود (${t.rn.length-1+t.rest})`}</button>`:''}<button class="link-btn" onclick="rpSet('ch',${!c.ch})">${c.ch?'إخفاء الرسم':'إظهار الرسم'}</button></div>${c.ch?rpChart(t):''}`:'<div class="empty-rich"><h3>مفيش مشتغلين بالفلاتر دي</h3><p>شيل فلتر أو غيّر البنود المختارة.</p></div>'}`;
+      <div class="rp-b" style="margin-top:10px"><span class="subtle">دوس على أي رقم يفتح لك الأسماء.</span>${t.big?`<button class="link-btn" onclick="rpSet('top',${!c.top})">${c.top?`عرض كل البنود (${t.rn.length-1+t.rest})`:'عرض أكبر 25 بند بس'}</button>`:''}${t.tree?'<span class="subtle">رقم كل إدارة فيه كل اللي تحتها.</span>':''}<button class="link-btn" onclick="rpSet('ch',${!c.ch})">${c.ch?'إخفاء الرسم':'إظهار الرسم'}</button></div>${c.ch?rpChart(t):''}`:'<div class="empty-rich"><h3>مفيش مشتغلين بالفلاتر دي</h3><p>شيل فلتر أو غيّر البنود المختارة.</p></div>'}`;
 }
 function rpChart(t){
-  const two=t.cn.length>0,mx=Math.max(1,...t.rs); return `<div style="border-top:1px solid #e3ebf3;margin-top:14px;padding-top:14px">${two?`<div class="rp-b" style="gap:6px 16px;margin-bottom:12px;font-size:13px">${t.cn.map((x,j)=>`<span><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${RP_COL[j]};vertical-align:-1px;margin-inline-end:6px"></i>${esc(x)}</span>`).join('')}</div>`:''}
-    <div class="rp-c" role="img" aria-label="رسم بأعداد ${esc(rpTitle())}، نفس أرقام الجدول">${t.rn.map((x,i)=>`<span>${esc(x)}</span><span class="br">${(two?t.N[i]:[t.rs[i]]).map((n,j)=>n?`<i title="${esc(two?t.cn[j]:x)}: ${n}" style="width:${100*n/mx}%;background:${RP_COL[j]};border-inline-end:1px solid #fff"></i>`:'').join('')}</span><b>${t.rs[i]}</b>`).join('')}</div></div>`;
+  const two=t.cn.length>0&&t.cn.length<=RP_COL.length,mx=Math.max(1,...t.rs); return `<div style="border-top:1px solid #e3ebf3;margin-top:14px;padding-top:14px">${two?`<div class="rp-b" style="gap:6px 16px;margin-bottom:12px;font-size:13px">${t.cn.map((x,j)=>`<span><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${RP_COL[j]};vertical-align:-1px;margin-inline-end:6px"></i>${esc(x)}</span>`).join('')}</div>`:''}
+    <div class="rp-c" role="img" aria-label="رسم بأعداد ${esc(rpTitle())}، نفس أرقام الجدول">${t.rn.map((x,i)=>`<span ${t.tree?`style="padding-inline-start:${t.dep[i]*14}px"`:''}>${esc(x)}</span><span class="br">${(two?t.N[i]:[t.rs[i]]).map((n,j)=>n?`<i title="${esc(two?t.cn[j]:x)}: ${n}" style="width:${100*n/mx}%;background:${RP_COL[j]};border-inline-end:1px solid #fff"></i>`:'').join('')}</span><b>${t.rs[i]}</b>`).join('')}</div></div>`;
 }
-function rpSet(k,v){ const c=RP.c; c[k]=v; if(k==='r'&&c.c===v) c.c=''; if(k==='c'&&v&&v===c.r) c.r=Object.keys(RP_V).find(x=>x!==v); if(k==='r') c.all=false; rpDraw(); document.getElementById({r:'rpR',c:'rpC',m:'rpM',s:'rpS'}[k])?.focus({preventScroll:true}); }
+function rpSet(k,v){ const c=RP.c; c[k]=v; if(k==='r'&&c.c===v) c.c=''; if(k==='c'&&v&&v===c.r) c.r=Object.keys(RP_V).find(x=>x!==v); if(k==='r'||k==='top') c.top=k==='top'&&v; rpDraw(); document.getElementById({r:'rpR',c:'rpC',m:'rpM',s:'rpS'}[k])?.focus({preventScroll:true}); }
 function rpReady(i){ RP.cur=null; RP.c=rpClean({...RP_DEF(),...structuredClone(RP_READY[i][1])}); rpDraw(); }
 function rpOpen(id){ const x=RP.saved.find(z=>z.id===id); RP.cur=x?id:null; if(x) RP.c=rpClean(structuredClone(x.config)); rpDraw(); }
 function rpAddFilter(k){ if(!k) return; let i=RP.c.f.findIndex(f=>f.k===k); if(i<0) i=RP.c.f.push({k,v:[]})-1; rpDraw(); rpFilter(i); }
 function rpFilter(i){
+  if(RP.c.f[i].k==='tree') return rpTreeFilter(i);
   const f=RP.c.f[i],I=rpItems(f.k,RP.D),names=new Set(I.map(x=>x[0])); RP.fi=I;
   showModal('rpFil',`<div class="modal-box" style="max-width:520px"><h3>فلتر: ${RP_V[f.k][1]}</h3><p class="sub">علّم على البنود اللي تدخل في التقرير. لو مفيش ولا بند متعلّم، الكل بيدخل.</p>
+    ${f.k==='gov'?`<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">${RP_REG.map((x,n)=>`<button type="button" class="btn btn-outline btn-sm" onclick="rpPickRegion(${n})">${x[0]}</button>`).join('')}</div>`:''}
     ${I.length>12?'<div class="field"><label for="rpFq">بحث في البنود</label><input id="rpFq" class="input" oninput="rpFq(this.value)"></div>':''}
     <div id="rpFl" style="max-height:46vh;overflow:auto;border:1px solid #D5DFE9;border-radius:10px;padding:6px 14px">${[...I,...f.v.filter(x=>!names.has(x)).map(x=>[x,0])].map(([x,n])=>`<label style="display:flex;gap:10px;align-items:center;margin:0;padding:7px 0;cursor:pointer"><input type="checkbox" value="${esc(x)}" ${f.v.includes(x)?'checked':''} style="width:18px;height:18px;min-height:0;margin:0"><span style="flex:1">${esc(x)}</span><span class="subtle">${n}</span></label>`).join('')}</div>
     <div class="flex-end" style="margin-top:14px"><button class="btn btn-outline" onclick="document.querySelectorAll('#rpFl input').forEach(x=>x.checked=false)">مسح العلامات</button><button class="btn btn-primary" onclick="rpFilterOk(${i})">تطبيق</button></div></div>`);
 }
-function rpFq(v){ const s=wfNorm(v); document.querySelectorAll('#rpFl label').forEach(l=>{ l.style.display=wfNorm(l.querySelector('input').value).includes(s)?'flex':'none'; }); }
-function rpFilterOk(i){ RP.c.f[i].v=[...document.querySelectorAll('#rpFl input:checked')].map(x=>x.value); closeModal('rpFil'); rpDraw(); }
+/* a press marks the whole region, a second press clears it */
+function rpPickRegion(n){ const S=new Set(govList.filter(g=>RP_REG[n][1].includes(String(g.code))).map(g=>rpTx(g.name))),B=[...document.querySelectorAll('#rpFl input')].filter(x=>S.has(x.value)),on=!B.every(x=>x.checked); B.forEach(x=>x.checked=on); }
+function rpTreeFilter(i){
+  const f=RP.c.f[i],n=new Map(); for(const w of RP.D) for(const u of w.up) n.set(u,(n.get(u)||0)+1); const on=id=>f.v.includes(id)||rpUp(id).some(x=>f.v.includes(x)),T=[...RP.O,...[RP_OUT,RP_NOU].filter(x=>n.has(x)).map(x=>[x,0])];
+  showModal('rpFil',`<div class="modal-box" style="max-width:640px"><h3>فلتر: شجرة التبعية</h3><p class="sub">علّم على إدارة يدخل كل اللي تحتها. لو مفيش ولا وحدة متعلّمة، الكل بيدخل.</p><div class="field"><label for="rpFq">بحث في الوحدات</label><input id="rpFq" class="input" oninput="rpFq(this.value)"></div>
+    <div id="rpFl" style="max-height:50vh;overflow:auto;border:1px solid #D5DFE9;border-radius:10px;padding:6px 14px">${T.map(([id,d])=>`<label data-n="${esc(rpUnit(id))}" style="display:flex;gap:10px;align-items:center;margin:0;padding:7px 0;padding-inline-start:${d*24}px;cursor:pointer"><input type="checkbox" value="${esc(id)}" ${on(id)?'checked':''} onchange="rpTreeTick(this)" style="width:18px;height:18px;min-height:0;margin:0"><span style="flex:1;${d<3?'font-weight:700':''}">${esc(rpUnit(id))}</span><span class="subtle">${n.get(id)||0}</span></label>`).join('')}</div>
+    <div class="flex-end" style="margin-top:14px"><button class="btn btn-outline" onclick="document.querySelectorAll('#rpFl input').forEach(x=>x.checked=false)">مسح العلامات</button><button class="btn btn-primary" onclick="rpFilterOk(${i})">تطبيق</button></div></div>`);
+}
+/* a unit carries what is under it; clearing one part clears the units above, whose sum is no longer whole */
+function rpTreeTick(e){ const id=e.value,B=[...document.querySelectorAll('#rpFl input')]; for(const x of B) if(x!==e&&rpUp(x.value).includes(id)) x.checked=e.checked; if(!e.checked) for(const x of B) if(x!==e&&rpUp(id).includes(x.value)) x.checked=false; }
+function rpFq(v){ const s=wfNorm(v); document.querySelectorAll('#rpFl label').forEach(l=>{ l.style.display=wfNorm(l.dataset.n||l.querySelector('input').value).includes(s)?'flex':'none'; }); }
+function rpFilterOk(i){ RP.c.f[i].v=[...document.querySelectorAll('#rpFl input:checked')].map(x=>x.value); if(RP.c.f[i].k==='tree'){ const s=new Set(RP.c.f[i].v); RP.c.f[i].v=RP.c.f[i].v.filter(x=>!rpUp(x).slice(0,-1).some(y=>s.has(y))); } closeModal('rpFil'); rpDraw(); }
 /* the people behind one number */
-const rpCell=(i,j)=>{ const t=RP.t; return (i<0?t.M:[t.M[i]]).flatMap(r=>j<0?r.flat():r[j]).sort((a,b)=>a.name.localeCompare(b.name,'ar')); };
+const rpCell=(i,j)=>{ const t=RP.t,r=i<0?t.CM:t.M[i]; return (j<0?r.flat():[...r[j]]).sort((a,b)=>a.name.localeCompare(b.name,'ar')); };
 const rpCellName=(i,j)=>[i<0?'':RP.t.rn[i],j<0?'':RP.t.cn[j]].filter(Boolean).join(' · ')||'كل المشتغلين في التقرير';
 function rpNames(i,j){
   const L=rpCell(i,j),show=L.slice(0,300); showModal('rpNm',`<div class="modal-box" style="max-width:900px;width:94vw"><div class="flex-between" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">${esc(rpCellName(i,j))} (${L.length})</h3>${canExportWorkerRegistry()?`<button class="btn btn-outline btn-sm" onclick="rpNamesXlsx(${i},${j})">⬇ Excel بالأسماء</button>`:''}</div>
@@ -5601,14 +5626,14 @@ async function rpBook(name,A,cols,file){
 }
 function rpMatrix(){
   const t=RP.t,c=RP.c,two=!!c.c,p=c.m!=='n',h=[RP_V[c.r][1]],q=(n,i,j)=>p?[n,Math.round(rpPct(n,i,j)*10)/1000]:[n]; for(const x of two?[...t.cn,'الإجمالي']:['العدد']) h.push(x,...(p?[two?`٪ ${x}`:'٪']:[]));
-  return [h,...t.rn.map((x,i)=>[x,...(two?t.N[i].flatMap((n,j)=>q(n,i,j)):[]),...q(t.rs[i],i,-1)]),['الإجمالي',...(two?t.cs.flatMap((n,j)=>q(n,-1,j)):[]),...q(t.T,-1,-1)]];
+  return [h,...t.rn.map((x,i)=>[(t.tree?'    '.repeat(t.dep[i]):'')+x,...(two?t.N[i].flatMap((n,j)=>q(n,i,j)):[]),...q(t.rs[i],i,-1)]),['الإجمالي',...(two?t.cs.flatMap((n,j)=>q(n,-1,j)):[]),...q(t.T,-1,-1)]];
 }
 function rpExcel(){ const M=rpMatrix(); return rpBook('التقرير',[[rpTitle()],[rpSub()],[`عدد المشتغلين: ${RP.t.T}${RP.c.m==='n'?'':` — النسبة: ${RP_M[RP.c.m].replace('العدد و','')}`}`],[],...M],[34,...M[0].slice(1).map(()=>14)],rpFile(rpTitle())); }
-function rpNamesXlsx(i,j){ const L=rpCell(i,j),K=['gov','office','type','qual','status','proj','role']; return rpBook('الأسماء',[['م','الاسم',...K.map(k=>RP_V[k][1]),'الهاتف'],...L.map((w,n)=>[n+1,w.name,...K.map(k=>w.v[k]),w.phone||''])],[6,34,18,28,18,20,14,34,18,16],rpFile('أسماء '+rpCellName(i,j))); }
+function rpNamesXlsx(i,j){ const L=rpCell(i,j),K=['gov','cad','gad','office','type','qual','status','proj','role']; return rpBook('الأسماء',[['م','الاسم',...K.map(k=>RP_V[k][1]),'الهاتف'],...L.map((w,n)=>[n+1,w.name,...K.map(k=>w.v[k]),w.phone||''])],[6,34,18,36,32,28,18,20,14,34,18,16],rpFile('أسماء '+rpCellName(i,j))); }
 function rpPrint(){
   const w=window.open('','_blank','width=1100,height=850'); if(!w) return showToast('تعذر فتح نافذة الطباعة — اسمح بالنوافذ المنبثقة','danger'); const t=RP.t,c=RP.c,two=!!c.c,x=(n,i,j)=>`<td>${n}${c.m==='n'?'':`<br><small>${rpPct(n,i,j).toFixed(1)}٪</small>`}</td>`;
   w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(rpTitle())}</title><style>body{font-family:Tahoma,Arial,sans-serif;margin:24px;color:#172033}h1{font-size:20px;text-align:center;margin:0 0 6px}p{text-align:center;font-size:13px;margin:0 0 14px}table{width:100%;border-collapse:collapse;font-size:12px}thead{display:table-header-group}tr{break-inside:avoid}th,td{border:1px solid #98a2ad;padding:6px;text-align:center}td:first-child,th:first-child{text-align:right}th,.t td{background:#eef2f6;font-weight:700}@page{size:A4 ${t.cn.length>6?'landscape':'portrait'};margin:12mm}@media print{button{display:none}body{margin:0}}${typeof PRINT_DARK_CSS!=='undefined'?PRINT_DARK_CSS:''}</style></head><body><button onclick="window.print()">طباعة / حفظ PDF</button><h1>${esc(rpTitle())}</h1><p>${esc(rpSub())} — ${t.T} مشتغل — ${new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo'}).format(new Date())}</p>
-    <table><thead><tr><th>${esc(RP_V[c.r][1])}</th>${two?t.cn.map(z=>`<th>${esc(z)}</th>`).join('')+'<th>الإجمالي</th>':'<th>العدد</th>'}</tr></thead><tbody>${t.rn.map((z,i)=>`<tr><td>${esc(z)}</td>${two?t.N[i].map((n,j)=>x(n,i,j)).join(''):''}${x(t.rs[i],i,-1)}</tr>`).join('')}<tr class="t"><td>الإجمالي</td>${two?t.cs.map((n,j)=>x(n,-1,j)).join(''):''}${x(t.T,-1,-1)}</tr></tbody></table></body></html>`); w.document.close();
+    <table><thead><tr><th>${esc(RP_V[c.r][1])}</th>${two?t.cn.map(z=>`<th>${esc(z)}</th>`).join('')+'<th>الإجمالي</th>':'<th>العدد</th>'}</tr></thead><tbody>${t.rn.map((z,i)=>`<tr><td ${t.tree?`style="padding-inline-start:${6+t.dep[i]*18}px"`:''}>${esc(z)}</td>${two?t.N[i].map((n,j)=>x(n,i,j)).join(''):''}${x(t.rs[i],i,-1)}</tr>`).join('')}<tr class="t"><td>الإجمالي</td>${two?t.cs.map((n,j)=>x(n,-1,j)).join(''):''}${x(t.T,-1,-1)}</tr></tbody></table></body></html>`); w.document.close();
 }
 function rpSave(){
   const x=RP.saved.find(z=>z.id===RP.cur&&z.mine); showModal('rpSv',`<div class="modal-box" style="max-width:480px"><h3>حفظ التقرير</h3><p class="sub">بيتحفظ شكل التقرير مش الأرقام، فكل مرة تفتحه يتحسب بالبيانات الحالية.</p>
@@ -6516,7 +6541,8 @@ async function renderAdminUsers(){
     if(error) throw error;
     
     const rows = profiles || [];
-    const pwPending = new Set((await passwordInfoV39()).pending || []);
+    const [pwInfo,ownerId] = await Promise.all([passwordInfoV39(), callRPC('account_owner_v58',{}).catch(()=>null)]);
+    const pwPending = new Set(pwInfo.pending || []);
     const stats = {
       total: rows.length,
       active: rows.filter(p => p.is_active !== false).length,
@@ -6599,7 +6625,7 @@ async function renderAdminUsers(){
                 
                 return `
                   <tr>
-                    <td><strong>${esc(p.full_name || '—')}</strong></td>
+                    <td><strong>${esc(p.full_name || '—')}</strong>${p.id===ownerId?' <span title="مالك المنصة">🔒</span>':''}</td>
                     <td class="subtle nums text-left">${esc(p.email || '—')}</td>
                     <td>${roleIcon(p.role)} ${roleAr(p.role)}</td>
                     <td class="subtle" style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(scope)}">
@@ -6612,7 +6638,7 @@ async function renderAdminUsers(){
                     </td>
                     <td class="subtle">${p.last_login_at ? timeAgo(p.last_login_at) : '—'}</td>
                     <td>
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      ${p.id===ownerId && p.id!==profile.id ? `<span class="badge badge-info" title="محدش يعدّله أو يغيّر كلمة مروره أو يحذفه غير صاحبه">🔒 حساب المالك — محمي</span>` : `<div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <button class="link-btn" onclick="openEditUserModal(${jsa(p.id)})">
                           تعديل
                         </button>
@@ -6632,7 +6658,7 @@ async function renderAdminUsers(){
                             حذف
                           </button>
                         ` : '<span class="subtle">(أنت)</span>'}
-                      </div>
+                      </div>`}
                     </td>
                   </tr>
                 `;
