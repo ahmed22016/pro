@@ -4817,7 +4817,7 @@ function isNavActive(id){
     return ['governorates','governorate-detail'].includes(state.tab);
   }
   if(id === 'admin'){
-    return ['admin','admin-users','admin-targets'].includes(state.tab);
+    return ['admin','admin-users','admin-perms','admin-targets'].includes(state.tab);
   }
   return state.tab === id;
 }
@@ -5152,6 +5152,7 @@ async function route(){
     'admin': 'الإدارة',
     'admin-users': 'إدارة المستخدمين',
     'admin-targets': 'المستهدفات',
+    'admin-perms': 'مصفوفة الصلاحيات',
     'audit': 'سجل الإجراءات',
     'coordinator': 'المنسّقون — كل المشاريع',
     'workforce-plan': 'خطط العمالة — كل المشاريع',
@@ -5220,6 +5221,7 @@ async function route(){
     'admin': renderAdmin,
     'admin-users': renderAdminUsers,
     'admin-targets': renderAdminTargets,
+    'admin-perms': renderAdminPerms,
     'audit': renderAudit,
     'coordinator': renderCoordinator,
     'workforce-plan': renderWorkforcePlan,
@@ -6193,6 +6195,12 @@ async function renderAdmin(){
         <div class="desc">إضافة/تعديل/حذف/تعطيل</div>
       </div>
       
+      <div class="action-card" onclick="goToPerms()">
+        <div class="icon">🔐</div>
+        <div class="title">مصفوفة الصلاحيات</div>
+        <div class="desc">كل دور ومستخدم يقدر يعمل إيه</div>
+      </div>
+
       <div class="action-card" onclick="state.tab='admin-targets'; route();">
         <div class="icon">🎯</div>
         <div class="title">المستهدفات</div>
@@ -6247,6 +6255,51 @@ async function renderAdmin(){
   `;
 }
 
+/* V52: permissions matrix. The rules come from the database catalogue; nothing is written here */
+const PX={d:null,user:'',q:'',u:null};
+const PX_R=['admin','project_manager','region','office','followup','evaluator','committee'];
+const PX_L={A:['كامل','a'],P:['مشروعه','p'],G:['محافظاته','g'],U:['وحدته','g'],C:['مشروعه (منسق)','p'],R:['بطلب واعتماد','r'],X:['بتكليف','x'],O:['صاحب المنصة','o'],N:['لا','n']};
+const pxB=l=>`<span class="px-b px-${PX_L[l][1]}">${PX_L[l][0]}</span>`;
+function goToPerms(id){ PX.user=id||''; PX.q=''; state.tab='admin-perms'; route(); }
+async function renderAdminPerms(){
+  if(profile.role!=='admin') return showError('content','متاح للمشرف العام فقط');
+  setBreadcrumb([{label:'الإدارة',action:'goToAdmin()'},{label:'مصفوفة الصلاحيات'}]); showLoading('content','جارِ التحميل...');
+  try{ PX.d=await callRPC('perm_matrix_v52'); }catch(e){ return showError('content',e.message); }
+  if(state.tab!=='admin-perms') return;
+  const d=PX.d; if(!d.users.some(u=>u.id===PX.user)) PX.user='';
+  document.getElementById('content').innerHTML=`<style>
+    .px-b{display:inline-block;border-radius:999px;padding:3px 11px;font-size:12.5px;font-weight:700;white-space:nowrap;border:1px solid transparent}
+    .px-a{background:#DDF1E6;color:#14603D;border-color:#A9D8BF}.px-p{background:#DFEBF8;color:#0B4A8F;border-color:#AECBEA}.px-g{background:#E0F1F3;color:#0B5A66;border-color:#A6D3DA}
+    .px-r{background:#FBF2E1;color:#7A5200;border-color:#E8C87A}.px-x{background:#EEE8F8;color:#54328F;border-color:#CDBCEB}.px-o{background:#0D3B66;color:#fff}.px-n{color:#6B7684;font-weight:400}
+    .px-t{max-height:72vh;overflow:auto;border:1px solid #D5DFE9;border-radius:12px;background:#fff}.px-t table{margin:0;width:100%;border-collapse:separate;border-spacing:0}
+    .px-t thead th{position:sticky;top:0;z-index:2;background:#EAF1F8;text-align:center;white-space:nowrap}.px-t td{text-align:center;vertical-align:middle}
+    .px-t th:first-child,.px-t td:first-child{text-align:right;min-width:230px}.px-t tr.px-h td{background:#F3F6FA;font-weight:800;color:#0D3B66}.px-t .subtle{font-size:12px;font-weight:400}
+    .px-k{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.px-f{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:14px}.px-f label{flex:1 1 260px}.px-f span{display:block;margin-bottom:4px;font-weight:700}.px-f select,.px-f input{width:100%;max-width:100%;box-sizing:border-box}.px-f label{min-width:0}
+    @media(max-width:700px){.px-t th:first-child,.px-t td:first-child{min-width:120px}.px-t th,.px-t td{padding:8px 6px}.px-b{white-space:normal;padding:3px 8px}}</style>
+    <h2 style="margin:0 0 4px;font-size:20px">🔐 مصفوفة الصلاحيات</h2>
+    <p class="subtle" style="margin:0 0 14px">تعديل الصلاحيات لصاحب المنصة لوحده: ${esc(d.owner_name||'—')}${d.owner?' (أنت)':''}</p>
+    <div class="px-f"><label><span>المستخدم</span><select id="pxU" onchange="PX.user=this.value;pxPaint()"><option value="">كل الأدوار (المصفوفة)</option>${PX_R.map(r=>{const l=d.users.filter(u=>u.role===r);return l.length?`<optgroup label="${esc(roleAr(r))}">${l.map(u=>`<option value="${esc(u.id)}" ${u.id===PX.user?'selected':''}>${esc(u.name)}${u.active?'':' (معطّل)'}</option>`).join('')}</optgroup>`:'';}).join('')}</select></label>
+      <label><span>بحث في الصلاحيات</span><input id="pxQ" type="search" placeholder="مثال: نقل، إسناد، جزاء" value="${esc(PX.q)}" oninput="PX.q=this.value;pxDraw()"></label></div>
+    <div id="pxB"></div>`;
+  await pxPaint();
+}
+async function pxPaint(){
+  const b=document.getElementById('pxB'),id=PX.user; PX.u=null; if(!b) return; if(!id) return pxDraw();
+  b.innerHTML='<span class="spinner"></span> جارِ التحميل...'; let u; try{ u=await callRPC('perm_user_v52',{p_user:id}); }catch(e){ if(PX.user===id) b.innerHTML=`<div class="subtle">تعذر التحميل: ${esc(e.message)}</div>`; return; }
+  if(PX.user!==id||!document.getElementById('pxB')) return; PX.u=u; pxDraw();
+}
+function pxDraw(){
+  const b=document.getElementById('pxB'); if(!b||!PX.d||(PX.user&&!PX.u)) return; const u=PX.u,q=wuNm(PX.q);
+  const N=s=>wuNm(s),R=(u||PX.d).rows.filter(r=>!q||N(r.label+' '+r.grp).includes(q)),cols=PX_R.filter(r=>PX.d.counts[r]);
+  const name=r=>`${esc(r.label)}${r.locked?' <span title="مقفولة: لا تُمنح باستثناء" aria-label="مقفولة">🔒</span>':''}${r.note?`<div class="subtle">${esc(r.note)}</div>`:''}`;
+  let g='',n=u?3:cols.length+1; const body=R.map(r=>{ const h=r.grp!==g?`<tr class="px-h"><td colspan="${n}">${esc(g=r.grp)}</td></tr>`:'';
+    return h+(u?`<tr><td>${name(r)}</td><td>${pxB(r.role_lv)}</td><td>${pxB(r.lv)}${r.why?`<div class="subtle">${esc(r.why)}</div>`:''}</td></tr>`:`<tr><td>${name(r)}</td>${cols.map(c=>`<td>${pxB(r.lv[PX_R.indexOf(c)])}</td>`).join('')}</tr>`); }).join('');
+  const L=[['محافظاته',u?.govs],['مشروعاته',u?.projects],['منسق في',u?.coord],['مدير وحدة',u?.units]].filter(x=>x[1]?.length);
+  b.innerHTML=(u?`<div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 6px">${esc(u.name||'—')}</h3><div>${roleIcon(u.role)} ${esc(roleAr(u.role))} · ${u.active?'<span class="badge badge-success">نشط</span>':'<span class="badge badge-muted">معطَّل</span>'}${u.owner?' · <strong>صاحب المنصة</strong>':''}</div>
+      ${L.map(x=>`<div style="margin-top:6px"><strong>${x[0]}:</strong> ${esc(x[1].join('، '))}</div>`).join('')||(u.role==='admin'||u.role==='followup'?'<div class="subtle" style="margin-top:6px">كل المحافظات والمشروعات</div>':'<div class="subtle" style="margin-top:6px">مفيش محافظة أو مشروع أو وحدة مسندة له</div>')}</div>`:'')
+    +`<div class="px-k">${(u?'APGRCN':'APGURXON').split('').filter(l=>l!=='C'||u.coord.length).map(pxB).join('')}</div>`
+    +(R.length?`<div class="px-t" tabindex="0" role="region" aria-label="جدول الصلاحيات"><table><thead><tr><th>الصلاحية</th>${u?'<th>حسب دوره</th><th>الفعلي دلوقتي</th>':cols.map(c=>`<th>${esc(roleAr(c))}<div class="subtle">${fmtNum(PX.d.counts[c])} نشط</div></th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`:'<div class="subtle">مفيش صلاحية بالاسم ده.</div>');
+}
 async function renderAdminUsers(){
   if(profile.role !== 'admin') return showToast('متاح للمشرف العام فقط', 'danger');
   
@@ -6365,6 +6418,9 @@ async function renderAdminUsers(){
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <button class="link-btn" onclick="openEditUserModal(${jsa(p.id)})">
                           تعديل
+                        </button>
+                        <button class="link-btn" onclick="goToPerms(${jsa(p.id)})">
+                          الصلاحيات
                         </button>
                         <button class="link-btn warning" onclick="openResetPasswordModal(${jsa(p.id)},${jsq(p.full_name||'')})">
                           كلمة المرور
