@@ -4841,7 +4841,7 @@ function renderApp(){
 
 function isNavActive(id){
   if(id === 'workers'){
-    return ['workers','worker-detail'].includes(state.tab);
+    return ['workers','worker-detail','worker-reports'].includes(state.tab);
   }
   if(id === 'projects'){
     return ['projects','project-create','project-detail'].includes(state.tab);
@@ -5175,6 +5175,7 @@ async function route(){
     'project-detail': 'تفاصيل المشروع',
     'workers': 'المشتغلون',
     'worker-detail': 'تفاصيل المشتغل',
+    'worker-reports': 'تقارير المشتغلين',
     'assignments': 'التسكينات',
     'units': 'وحدات العمل',
     'performance': 'الإنجاز اليومي',
@@ -5244,6 +5245,7 @@ async function route(){
     'project-detail': renderProjectDetail,
     'workers': renderWorkers,
     'worker-detail': renderWorkerDetail,
+    'worker-reports': renderWorkerReports,
     'assignments': renderAssignments,
     'units': renderUnits,
     'performance': renderPerformance,
@@ -5477,6 +5479,152 @@ function currentWorkersCount(workers, assignments, projectId, today){
   return ids.size;
 }
 
+/* ===== V57: custom reports on the workers — one item, crosstab, or one item inside another. Counts people, on the rows the user may already see ===== */
+const RP={D:null,c:null,saved:[],owner:false,cur:null};
+const RP_ST={active:'نشط',pending:'بانتظار الموافقة',inactive:'موقوف',rejected:'مرفوض',archived:'مؤرشف'},RP_ROLE={supervisor:'مشرف',reviewer:'مراجع',researcher:'باحث',coordinator:'منسق'};
+const RP_AGE=['أقل من 25','25 إلى 29','30 إلى 34','35 إلى 39','40 إلى 44','45 إلى 49','50 إلى 54','55 إلى 59','60 فأكثر'];
+const rpTx=v=>String(v??'').replace(/\s+/g,' ').trim(),rpYear=v=>{ const m=/^(19[4-9]\d|20[0-4]\d)$/.exec(rpTx(v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d))); if(!m) return ''; const a=Math.floor(+m[1]/5)*5; return `${a} – ${a+4}`; };
+const rpUniq=L=>[...new Set(L.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
+/* key: [group, label, value of a worker, fixed order of the items]. An empty value is shown as «غير مسجل» */
+const RP_V={
+  gov:['بيانات المشتغل','المحافظة',w=>w.governorate_name],office:['بيانات المشتغل','المكتب / الإدارة',w=>w._office||(w.contract_type==='external'?'خارج الجهاز':w.status==='active'?'':'غير نشط')],
+  gender:['بيانات المشتغل','النوع',w=>({m:'ذكر',f:'أنثى'})[w.gender],['ذكر','أنثى']],age:['بيانات المشتغل','فئة السن',w=>{ const a=nidInfo(w.national_id)?.age; return a==null?'':RP_AGE[a<25?0:a>=60?8:Math.floor(a/5)-4]; },RP_AGE],
+  qual:['بيانات المشتغل','المؤهل',w=>rpTx(w.qualification),['أقل من المتوسط','مؤهل متوسط','مؤهل فوق متوسط','مؤهل عالي','دبلوم عالي','ماجستير','دكتوراه']],
+  spec:['بيانات المشتغل','التخصص',w=>rpTx(w.specialization)],college:['بيانات المشتغل','الكلية / المعهد',w=>rpTx(w.college)],grad:['بيانات المشتغل','سنة التخرج (كل 5 سنين)',w=>rpYear(w.grad_year)],
+  type:['بيانات العمل','الارتباط بالعمل',w=>isRetired(w)?'بالمعاش':contractAr(w.contract_type)],jgroup:['بيانات العمل','المجموعة الوظيفية',w=>w.contract_type!=='internal'?'غير موظف داخلي':JOB_GROUPS[w.job_group]?.t],
+  jlevel:['بيانات العمل','الدرجة الوظيفية',w=>w.contract_type!=='internal'?'غير موظف داخلي':w.job_level],jpos:['بيانات العمل','الوظيفة',w=>w.contract_type!=='internal'?'غير موظف داخلي':w.admin_position==='other'?'أخرى':JOB_POSITIONS[w.admin_position]],
+  status:['بيانات العمل','الحالة',w=>RP_ST[w.status],Object.values(RP_ST)],field:['بيانات العمل','العمل الميداني',w=>jobBlockReason(w)?'غير متاح للميدان':'متاح للميدان',['متاح للميدان','غير متاح للميدان']],
+  nid:['بيانات العمل','بطاقة الرقم القومي',w=>({ok:'سارية',soon:'قاربت على الانتهاء',expired:'منتهية',bad:'التاريخ مكتوب غلط'})[nidExp(w).k],['سارية','قاربت على الانتهاء','منتهية','التاريخ مكتوب غلط']],
+  meet:['بيانات العمل','المقابلة',w=>w.interview_done?'تمت':'لم تتم',['تمت','لم تتم']],
+  seated:['المشروعات','التسكين',w=>w._seats.length?'مسكّن':'غير مسكّن',['مسكّن','غير مسكّن']],proj:['المشروعات','المشروع الحالي',w=>rpUniq(w._seats.map(a=>a.projects?.name)).join(' + ')||'غير مسكّن'],
+  role:['المشروعات','الدور في المشروع',w=>rpUniq(w._seats.map(a=>RP_ROLE[a.role]||a.role)).join(' + ')||'غير مسكّن'],nproj:['المشروعات','عدد المشروعات',w=>['بدون مشروع','مشروع واحد','مشروعين'][Math.min(2,rpUniq(w._seats.map(a=>a.project_id)).length)],['بدون مشروع','مشروع واحد','مشروعين']]
+};
+const RP_NIL='غير مسجل',RP_CUT=25,RP_CCUT=10,RP_M={n:'العدد فقط',r:'العدد و٪ من الصف',c:'العدد و٪ من العمود',t:'العدد و٪ من الإجمالي'};
+const RP_DEF=()=>({r:'qual',c:'type',m:'r',s:'fix',f:[{k:'status',v:['نشط']}],all:false,ch:true});
+const RP_READY=[['المؤهل × الارتباط بالعمل',{r:'qual',c:'type',m:'r'}],['فئة السن × النوع',{r:'age',c:'gender',m:'c'}],['المحافظة × التسكين',{r:'gov',c:'seated',m:'r'}],['مؤهلات غير المسكّنين',{r:'qual',c:'',m:'t',f:[{k:'status',v:['نشط']},{k:'seated',v:['غير مسكّن']}]}],['المشروع × الدور',{r:'proj',c:'role',m:'n'}]];
+/* whatever was saved is checked against the known items before use */
+function rpClean(x){
+  const d=RP_DEF(),o=x&&typeof x==='object'?x:{}; return {r:RP_V[o.r]?o.r:d.r,c:RP_V[o.c]&&o.c!==o.r?o.c:'',m:RP_M[o.m]?o.m:'n',s:['fix','big','small'].includes(o.s)?o.s:'fix',all:o.all===true,ch:o.ch!==false,
+    f:(Array.isArray(o.f)?o.f:[]).filter(z=>RP_V[z?.k]&&Array.isArray(z.v)).slice(0,8).map(z=>({k:z.k,v:z.v.map(String)}))};
+}
+function openWorkerReports(){ state.tab='worker-reports'; route(); }
+async function renderWorkerReports(){
+  if(!canViewWorkers()) return showError('content','غير مصرح لك بالوصول إلى تقارير المشتغلين');
+  setBreadcrumb([{label:'المشتغلون',action:'goToWorkers()'},{label:'تقارير المشتغلين'}]); showLoading('content','جارِ تجهيز بيانات التقارير...');
+  const uid=profile.id,[W,J,S,O,L]=await Promise.all([fetchAllPagedV11(o=>visibleWorkerQuery(sb.from('v_workers_registry').select('*',o)).order('id')),jobFetchFields(),
+    fetchAllPagedV11(o=>sb.from('assignments').select('id,individual_id,project_id,role,projects!inner(name,status)',o).eq('status','active').eq('projects.status','active').order('id')),callRPC('worker_offices_v57',{}),callRPC('worker_report_list_v57',{})]);
+  if(W.error) throw W.error; if(S.error) throw S.error; if(profile?.id!==uid||state.tab!=='worker-reports') return;
+  const m=new Map(); for(const a of S.data) m.set(a.individual_id,[...(m.get(a.individual_id)||[]),a]);
+  RP.D=W.data.map(w=>{ const x={...w,...(J.get(String(w.id))||{}),_seats:m.get(w.id)||[],_office:O?.[w.id]},v={}; for(const k in RP_V) v[k]=rpTx(RP_V[k][2](x))||RP_NIL; return {id:w.id,name:w.full_name,phone:w.phone,v}; });
+  RP.saved=L.rows; RP.owner=L.owner; RP.uid!==uid&&(RP.c=null,RP.cur=null); RP.uid=uid; RP.c=RP.c||RP_DEF(); rpDraw();
+}
+const rpOpt=(sel,none)=>(none?`<option value="">${none}</option>`:'')+Object.entries(Object.groupBy?Object.groupBy(Object.keys(RP_V),k=>RP_V[k][0]):Object.keys(RP_V).reduce((o,k)=>((o[RP_V[k][0]]=o[RP_V[k][0]]||[]).push(k),o),{})).map(([g,K])=>`<optgroup label="${g}">${K.map(k=>`<option value="${k}" ${k===sel?'selected':''}>${RP_V[k][1]}</option>`).join('')}</optgroup>`).join('');
+/* the items of one variable: the fixed order first, then by the alphabet, «غير مسجل» last */
+function rpItems(k,L){ const n=new Map(); for(const w of L) n.set(w.v[k],(n.get(w.v[k])||0)+1); const o=RP_V[k][3]||[],p=x=>x===RP_NIL?1e6:o.includes(x)?o.indexOf(x):1e5; return [...n].sort((a,b)=>p(a[0])-p(b[0])||a[0].localeCompare(b[0],'ar',{numeric:true})); }
+const rpRows=()=>RP.D.filter(w=>RP.c.f.every(f=>!f.v.length||f.v.includes(w.v[f.k])));
+function rpCalc(){
+  const c=RP.c,L=rpRows(),cut=(I,n)=>{ if(I.length<=n+1) return {I:I.map(x=>x[0]),rest:null}; const top=[...I].filter(x=>x[0]!==RP_NIL).sort((a,b)=>b[1]-a[1]).slice(0,n).map(x=>x[0]),s=new Set(top); return {I:I.map(x=>x[0]).filter(x=>s.has(x)),rest:I.length-n}; };
+  let RI=rpItems(c.r,L); if(c.s!=='fix') RI.sort((a,b)=>(c.s==='big'?b[1]-a[1]:a[1]-b[1])); const R=c.all?{I:RI.map(x=>x[0]),rest:null}:cut(RI,RP_CUT),C=c.c?cut(rpItems(c.c,L),RP_CCUT):{I:[],rest:null};
+  const rn=[...R.I,...(R.rest?[`باقي البنود (${R.rest})`]:[])],cn=[...C.I,...(C.rest?[`باقي البنود (${C.rest})`]:[])],ri=new Map(R.I.map((x,i)=>[x,i])),ci=new Map(C.I.map((x,i)=>[x,i]));
+  const M=rn.map(()=>(c.c?cn:['']).map(()=>[])); for(const w of L) M[ri.get(w.v[c.r])??R.I.length][c.c?(ci.get(w.v[c.c])??C.I.length):0].push(w);
+  const N=M.map(r=>r.map(x=>x.length)),rs=N.map(r=>r.reduce((a,b)=>a+b,0)),cs=(c.c?cn:['']).map((_,j)=>N.reduce((a,r)=>a+r[j],0)); return RP.t={rn,cn,M,N,rs,cs,T:L.length,rest:R.rest,L};
+}
+const rpTitle=()=>{ const c=RP.c; return `${RP_V[c.r][1]}${c.c?` × ${RP_V[c.c][1]}`:''}`; },rpSub=()=>RP.c.f.filter(f=>f.v.length).map(f=>`${RP_V[f.k][1]}: ${f.v.join('، ')}`).join(' · ')||'كل المشتغلين بدون فلتر';
+const rpPct=(n,i,j)=>{ const t=RP.t,m=RP.c.m,d=m==='r'?(i<0?t.T:t.rs[i]):m==='c'?(j<0?t.T:t.cs[j]):t.T; return d?100*n/d:0; };
+const RP_COL=['#0D55A3','#1E8F7A','#D9902F','#8A5FC0','#C64A56','#5B7F2B','#2AA3C7','#A3557A','#6B7785','#B8860B','#9AA7B5'];
+function rpDraw(){
+  const c=RP.c,cur=RP.saved.find(x=>x.id===RP.cur),mine=RP.saved.filter(x=>x.mine),pub=RP.saved.filter(x=>!x.mine),so=L=>L.map(x=>`<option value="${x.id}" ${x.id===RP.cur?'selected':''}>${esc(x.title)}${x.shared&&x.mine?' (منشور)':''}</option>`).join('');
+  document.getElementById('content').innerHTML=`<style>
+    #content .rp-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end} #content .rp-g label{display:block;margin:0;min-width:0} #content .rp-g label>span,#content .rp-l{display:block;font-size:12px;font-weight:700;color:#31516f;margin-bottom:4px}
+    #content .rp-g select{width:100%;min-width:0;height:42px;font-size:14px;margin:0} #content .rp-b{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    #content .rp-t td,#content .rp-t th{text-align:center} #content .rp-t td:first-child,#content .rp-t th:first-child{text-align:right;min-width:150px} #content .rp-t td button{border:0;background:none;font:inherit;font-weight:700;font-size:14px;color:#0B4482;cursor:pointer;padding:4px 8px;border-radius:7px;min-width:36px} #content .rp-t td button:hover,#content .rp-t td button:focus-visible{background:#fff;outline:2px solid #0D55A3}
+    #content .rp-t .p{font-size:12px;color:#40566b} #content .rp-t .tt{background:#eef3f8;font-weight:700} #content .rp-t .z{color:#5d7389}
+    #content .rp-c{display:grid;grid-template-columns:minmax(90px,190px) 1fr 52px;gap:6px 10px;align-items:center;font-size:13px} #content .rp-c .br{display:flex;height:22px;background:#eef3f8;border-radius:5px;overflow:hidden}
+  </style>
+  <div class="flex-between" style="margin-bottom:14px;flex-wrap:wrap;gap:8px"><div><h2 style="margin:0;font-size:20px">📊 تقارير المشتغلين</h2><div class="subtle" style="margin-top:4px">اختار البيانات اللي عاوزها، والجدول بيتحسب على طول</div></div>
+    <button class="btn btn-outline" onclick="state.tab='workers';route()">رجوع للمشتغلين</button></div>
+  <div class="card"><div class="rp-b" style="margin-bottom:14px"><span class="rp-l" style="margin:0">تقارير جاهزة:</span>${RP_READY.map((x,i)=>`<button class="btn btn-outline btn-sm" onclick="rpReady(${i})">${x[0]}</button>`).join('')}</div>
+    <div class="rp-g"><label><span>التقارير المحفوظة</span><select id="rpSaved" onchange="rpOpen(this.value)"><option value="">${RP.saved.length?'اختار تقرير':'لا يوجد تقارير محفوظة'}</option>${mine.length?`<optgroup label="تقاريري">${so(mine)}</optgroup>`:''}${pub.length?`<optgroup label="منشورة للكل">${so(pub)}</optgroup>`:''}</select></label>
+      <div class="rp-b"><button class="btn btn-primary" onclick="rpSave()">💾 حفظ التقرير</button>${cur?.mine?`<button class="btn btn-outline" onclick="rpDelete()">حذف</button>`:''}</div></div></div>
+  <div class="card"><div class="rp-g">
+      <label><span>الصفوف (البيان الأول)</span><select id="rpR" onchange="rpSet('r',this.value)">${rpOpt(c.r)}</select></label>
+      <label><span>الأعمدة (البيان الثاني)</span><select id="rpC" onchange="rpSet('c',this.value)">${rpOpt(c.c,'بدون (بيان واحد)')}</select></label>
+      <label><span>يظهر في الجدول</span><select id="rpM" onchange="rpSet('m',this.value)">${Object.entries(RP_M).map(([k,l])=>`<option value="${k}" ${k===c.m?'selected':''}>${l}</option>`).join('')}</select></label>
+      <label><span>ترتيب الصفوف</span><select id="rpS" onchange="rpSet('s',this.value)">${[['fix','الترتيب الطبيعي'],['big','الأكبر الأول'],['small','الأصغر الأول']].map(([k,l])=>`<option value="${k}" ${k===c.s?'selected':''}>${l}</option>`).join('')}</select></label></div>
+    <div style="border-top:1px solid #e3ebf3;margin-top:14px;padding-top:12px"><span class="rp-l">الفلاتر</span><div class="rp-b">${c.f.map((f,i)=>`<span class="rp-b" style="gap:0;border:1px solid #9DBAD6;border-radius:9px;background:#eaf3fc"><button class="btn btn-sm" style="border:0;background:none;color:#0B4482" onclick="rpFilter(${i})"><strong>${RP_V[f.k][1]}:</strong> ${esc(f.v.length?f.v.slice(0,3).join('، ')+(f.v.length>3?` و${f.v.length-3} كمان`:''):'الكل')}</button><button class="btn btn-sm" style="border:0;background:none;color:#B3261E" aria-label="حذف فلتر ${RP_V[f.k][1]}" onclick="RP.c.f.splice(${i},1);rpDraw()">✕</button></span>`).join('')}
+      ${c.f.length<8?`<select id="rpAdd" class="filter-select" style="margin:0" aria-label="إضافة فلتر" onchange="rpAddFilter(this.value)">${rpOpt('','+ إضافة فلتر على بيان')}</select>`:''}</div></div></div>
+  <div class="card" id="rpOut"></div>`;
+  rpPaint();
+}
+function rpPaint(){
+  const e=document.getElementById('rpOut'); if(!e) return; const c=RP.c,t=rpCalc(),two=!!c.c,mx=Math.max(1,...t.N.flat()),pc=(n,i,j)=>c.m==='n'?'':`<div class="p">${rpPct(n,i,j).toFixed(1)}٪</div>`;
+  const td=(n,i,j,cl='')=>`<td class="${cl}" ${cl?'':`style="background:rgba(13,85,163,${(.2*n/mx).toFixed(3)})"`}>${n?`<button aria-label="عرض أسماء ${n}: ${esc(i<0?'كل الصفوف':t.rn[i])}${two&&j>=0?'، '+esc(t.cn[j]):''}" onclick="rpNames(${i},${j})">${n}</button>`:'<span class="z">0</span>'}${pc(n,i,j)}</td>`;
+  e.innerHTML=`<div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:10px"><div><h3 style="margin:0" id="rpTi">${esc(rpTitle())}</h3><div class="subtle" style="margin-top:3px">${esc(rpSub())} — <strong>${t.T}</strong> مشتغل</div></div>
+    <div class="rp-b">${canExportWorkerRegistry()?'<button class="btn btn-outline btn-sm" onclick="rpExcel()">⬇ Excel</button>':''}<button class="btn btn-outline btn-sm" onclick="rpPrint()">🖨 طباعة</button></div></div>
+    ${t.T?`<div class="table-wrap"><table class="rp-t"><thead><tr><th>${esc(RP_V[c.r][1])}</th>${two?t.cn.map(x=>`<th>${esc(x)}</th>`).join('')+'<th>الإجمالي</th>':'<th>العدد</th>'}</tr></thead>
+      <tbody>${t.rn.map((x,i)=>`<tr><td><strong>${esc(x)}</strong></td>${two?t.N[i].map((n,j)=>td(n,i,j)).join('')+td(t.rs[i],i,-1,'tt'):td(t.rs[i],i,-1)}</tr>`).join('')}
+      <tr class="tt"><td class="tt">الإجمالي</td>${two?t.cs.map((n,j)=>td(n,-1,j,'tt')).join(''):''}${td(t.T,-1,-1,'tt')}</tr></tbody></table></div>
+      <div class="rp-b" style="margin-top:10px"><span class="subtle">دوس على أي رقم يفتح لك الأسماء.</span>${t.rest||c.all?`<button class="link-btn" onclick="rpSet('all',${!c.all})">${c.all?'عرض أكبر 25 بند بس':`عرض كل البنود (${t.rn.length-1+t.rest})`}</button>`:''}<button class="link-btn" onclick="rpSet('ch',${!c.ch})">${c.ch?'إخفاء الرسم':'إظهار الرسم'}</button></div>${c.ch?rpChart(t):''}`:'<div class="empty-rich"><h3>مفيش مشتغلين بالفلاتر دي</h3><p>شيل فلتر أو غيّر البنود المختارة.</p></div>'}`;
+}
+function rpChart(t){
+  const two=t.cn.length>0,mx=Math.max(1,...t.rs); return `<div style="border-top:1px solid #e3ebf3;margin-top:14px;padding-top:14px">${two?`<div class="rp-b" style="gap:6px 16px;margin-bottom:12px;font-size:13px">${t.cn.map((x,j)=>`<span><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${RP_COL[j]};vertical-align:-1px;margin-inline-end:6px"></i>${esc(x)}</span>`).join('')}</div>`:''}
+    <div class="rp-c" role="img" aria-label="رسم بأعداد ${esc(rpTitle())}، نفس أرقام الجدول">${t.rn.map((x,i)=>`<span>${esc(x)}</span><span class="br">${(two?t.N[i]:[t.rs[i]]).map((n,j)=>n?`<i title="${esc(two?t.cn[j]:x)}: ${n}" style="width:${100*n/mx}%;background:${RP_COL[j]};border-inline-end:1px solid #fff"></i>`:'').join('')}</span><b>${t.rs[i]}</b>`).join('')}</div></div>`;
+}
+function rpSet(k,v){ const c=RP.c; c[k]=v; if(k==='r'&&c.c===v) c.c=''; if(k==='c'&&v&&v===c.r) c.r=Object.keys(RP_V).find(x=>x!==v); if(k==='r') c.all=false; rpDraw(); document.getElementById({r:'rpR',c:'rpC',m:'rpM',s:'rpS'}[k])?.focus({preventScroll:true}); }
+function rpReady(i){ RP.cur=null; RP.c=rpClean({...RP_DEF(),...structuredClone(RP_READY[i][1])}); rpDraw(); }
+function rpOpen(id){ const x=RP.saved.find(z=>z.id===id); RP.cur=x?id:null; if(x) RP.c=rpClean(structuredClone(x.config)); rpDraw(); }
+function rpAddFilter(k){ if(!k) return; let i=RP.c.f.findIndex(f=>f.k===k); if(i<0) i=RP.c.f.push({k,v:[]})-1; rpDraw(); rpFilter(i); }
+function rpFilter(i){
+  const f=RP.c.f[i],I=rpItems(f.k,RP.D),names=new Set(I.map(x=>x[0])); RP.fi=I;
+  showModal('rpFil',`<div class="modal-box" style="max-width:520px"><h3>فلتر: ${RP_V[f.k][1]}</h3><p class="sub">علّم على البنود اللي تدخل في التقرير. لو مفيش ولا بند متعلّم، الكل بيدخل.</p>
+    ${I.length>12?'<div class="field"><label for="rpFq">بحث في البنود</label><input id="rpFq" class="input" oninput="rpFq(this.value)"></div>':''}
+    <div id="rpFl" style="max-height:46vh;overflow:auto;border:1px solid #D5DFE9;border-radius:10px;padding:6px 14px">${[...I,...f.v.filter(x=>!names.has(x)).map(x=>[x,0])].map(([x,n])=>`<label style="display:flex;gap:10px;align-items:center;margin:0;padding:7px 0;cursor:pointer"><input type="checkbox" value="${esc(x)}" ${f.v.includes(x)?'checked':''} style="width:18px;height:18px;min-height:0;margin:0"><span style="flex:1">${esc(x)}</span><span class="subtle">${n}</span></label>`).join('')}</div>
+    <div class="flex-end" style="margin-top:14px"><button class="btn btn-outline" onclick="document.querySelectorAll('#rpFl input').forEach(x=>x.checked=false)">مسح العلامات</button><button class="btn btn-primary" onclick="rpFilterOk(${i})">تطبيق</button></div></div>`);
+}
+function rpFq(v){ const s=wfNorm(v); document.querySelectorAll('#rpFl label').forEach(l=>{ l.style.display=wfNorm(l.querySelector('input').value).includes(s)?'flex':'none'; }); }
+function rpFilterOk(i){ RP.c.f[i].v=[...document.querySelectorAll('#rpFl input:checked')].map(x=>x.value); closeModal('rpFil'); rpDraw(); }
+/* the people behind one number */
+const rpCell=(i,j)=>{ const t=RP.t; return (i<0?t.M:[t.M[i]]).flatMap(r=>j<0?r.flat():r[j]).sort((a,b)=>a.name.localeCompare(b.name,'ar')); };
+const rpCellName=(i,j)=>[i<0?'':RP.t.rn[i],j<0?'':RP.t.cn[j]].filter(Boolean).join(' · ')||'كل المشتغلين في التقرير';
+function rpNames(i,j){
+  const L=rpCell(i,j),show=L.slice(0,300); showModal('rpNm',`<div class="modal-box" style="max-width:900px;width:94vw"><div class="flex-between" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">${esc(rpCellName(i,j))} (${L.length})</h3>${canExportWorkerRegistry()?`<button class="btn btn-outline btn-sm" onclick="rpNamesXlsx(${i},${j})">⬇ Excel بالأسماء</button>`:''}</div>
+    <p class="sub">${esc(rpTitle())} — ${esc(rpSub())}</p><div class="table-wrap" style="max-height:56vh;overflow:auto"><table><thead><tr><th>م</th><th>الاسم</th><th>المحافظة</th><th>الارتباط بالعمل</th><th>المشروع الحالي</th><th>الهاتف</th><th></th></tr></thead><tbody>${show.map((w,n)=>`<tr><td>${n+1}</td><td><strong>${esc(w.name)}</strong></td><td>${esc(w.v.gov)}</td><td>${esc(w.v.type)}</td><td>${esc(w.v.proj)}</td><td class="nums">${esc(w.phone||'—')}</td><td><button class="link-btn" onclick="closeModal('rpNm');openWorker(${jsa(w.id)})">عرض</button></td></tr>`).join('')}</tbody></table></div>
+    ${L.length>300?`<p class="subtle">ظاهر أول 300 من ${L.length}. الباقي في ملف Excel.</p>`:''}<div class="flex-end" style="margin-top:12px"><button class="btn btn-outline" onclick="closeModal('rpNm')">إغلاق</button></div></div>`);
+}
+const rpFile=s=>`تقرير ${s}`.replace(/[\\/:*?"<>|]/g,'_').slice(0,90)+'.xlsx';
+/* text that starts like a formula stays text */
+const rpXl=v=>typeof v==='string'&&/^[=+\-@]/.test(v)?"'"+v:v;
+async function rpBook(name,A,cols,file){
+  if(!canExportWorkerRegistry()||!c1202AssertExport(file)) return; try{ await ensureXLSXV11(); }catch(e){} if(typeof XLSX==='undefined') return showToast('مكتبة Excel لم تُحمّل','danger');
+  const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(A.map(r=>r.map(rpXl))); wb.Workbook={Views:[{RTL:true}]}; ws['!cols']=cols.map(wch=>({wch}));
+  for(const k in ws) if(ws[k]?.t==='n'&&!Number.isInteger(ws[k].v)) ws[k].z='0.0%'; XLSX.utils.book_append_sheet(wb,ws,name); XLSX.writeFile(wb,file); showToast('✅ تم تجهيز الملف','success');
+}
+function rpMatrix(){
+  const t=RP.t,c=RP.c,two=!!c.c,p=c.m!=='n',h=[RP_V[c.r][1]],q=(n,i,j)=>p?[n,Math.round(rpPct(n,i,j)*10)/1000]:[n]; for(const x of two?[...t.cn,'الإجمالي']:['العدد']) h.push(x,...(p?[two?`٪ ${x}`:'٪']:[]));
+  return [h,...t.rn.map((x,i)=>[x,...(two?t.N[i].flatMap((n,j)=>q(n,i,j)):[]),...q(t.rs[i],i,-1)]),['الإجمالي',...(two?t.cs.flatMap((n,j)=>q(n,-1,j)):[]),...q(t.T,-1,-1)]];
+}
+function rpExcel(){ const M=rpMatrix(); return rpBook('التقرير',[[rpTitle()],[rpSub()],[`عدد المشتغلين: ${RP.t.T}${RP.c.m==='n'?'':` — النسبة: ${RP_M[RP.c.m].replace('العدد و','')}`}`],[],...M],[34,...M[0].slice(1).map(()=>14)],rpFile(rpTitle())); }
+function rpNamesXlsx(i,j){ const L=rpCell(i,j),K=['gov','office','type','qual','status','proj','role']; return rpBook('الأسماء',[['م','الاسم',...K.map(k=>RP_V[k][1]),'الهاتف'],...L.map((w,n)=>[n+1,w.name,...K.map(k=>w.v[k]),w.phone||''])],[6,34,18,28,18,20,14,34,18,16],rpFile('أسماء '+rpCellName(i,j))); }
+function rpPrint(){
+  const w=window.open('','_blank','width=1100,height=850'); if(!w) return showToast('تعذر فتح نافذة الطباعة — اسمح بالنوافذ المنبثقة','danger'); const t=RP.t,c=RP.c,two=!!c.c,x=(n,i,j)=>`<td>${n}${c.m==='n'?'':`<br><small>${rpPct(n,i,j).toFixed(1)}٪</small>`}</td>`;
+  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(rpTitle())}</title><style>body{font-family:Tahoma,Arial,sans-serif;margin:24px;color:#172033}h1{font-size:20px;text-align:center;margin:0 0 6px}p{text-align:center;font-size:13px;margin:0 0 14px}table{width:100%;border-collapse:collapse;font-size:12px}thead{display:table-header-group}tr{break-inside:avoid}th,td{border:1px solid #98a2ad;padding:6px;text-align:center}td:first-child,th:first-child{text-align:right}th,.t td{background:#eef2f6;font-weight:700}@page{size:A4 ${t.cn.length>6?'landscape':'portrait'};margin:12mm}@media print{button{display:none}body{margin:0}}${typeof PRINT_DARK_CSS!=='undefined'?PRINT_DARK_CSS:''}</style></head><body><button onclick="window.print()">طباعة / حفظ PDF</button><h1>${esc(rpTitle())}</h1><p>${esc(rpSub())} — ${t.T} مشتغل — ${new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo'}).format(new Date())}</p>
+    <table><thead><tr><th>${esc(RP_V[c.r][1])}</th>${two?t.cn.map(z=>`<th>${esc(z)}</th>`).join('')+'<th>الإجمالي</th>':'<th>العدد</th>'}</tr></thead><tbody>${t.rn.map((z,i)=>`<tr><td>${esc(z)}</td>${two?t.N[i].map((n,j)=>x(n,i,j)).join(''):''}${x(t.rs[i],i,-1)}</tr>`).join('')}<tr class="t"><td>الإجمالي</td>${two?t.cs.map((n,j)=>x(n,-1,j)).join(''):''}${x(t.T,-1,-1)}</tr></tbody></table></body></html>`); w.document.close();
+}
+function rpSave(){
+  const x=RP.saved.find(z=>z.id===RP.cur&&z.mine); showModal('rpSv',`<div class="modal-box" style="max-width:480px"><h3>حفظ التقرير</h3><p class="sub">بيتحفظ شكل التقرير مش الأرقام، فكل مرة تفتحه يتحسب بالبيانات الحالية.</p>
+    <div class="field"><label for="rpSt">اسم التقرير *</label><input id="rpSt" class="input" maxlength="80" value="${esc(x?.title||rpTitle().slice(0,80))}"></div>
+    ${RP.owner?`<label style="display:flex;gap:10px;align-items:center;margin:4px 0 14px"><input type="checkbox" id="rpSh" ${x?.shared?'checked':''} style="width:18px;height:18px;min-height:0;margin:0"> نشر للكل (كل واحد هيشوف أرقام نطاقه بس)</label>`:''}
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('rpSv')">إلغاء</button>${x?'<button class="btn btn-outline" onclick="rpSaveGo(null,this)">حفظ كتقرير جديد</button>':''}<button class="btn btn-primary" onclick="rpSaveGo(${x?jsa(x.id):'null'},this)">${x?'حفظ التعديل':'حفظ'}</button></div></div>`);
+}
+async function rpSaveGo(id,b){
+  const t=document.getElementById('rpSt').value.trim(); if(t.length<3) return showToast('اكتب اسم التقرير (3 أحرف على الأقل)','danger'); b.disabled=true;
+  try{ const n=await callRPC('worker_report_save_v57',{p_id:id,p_title:t,p_config:RP.c,p_shared:!!document.getElementById('rpSh')?.checked}); RP.saved=(await callRPC('worker_report_list_v57',{})).rows; RP.cur=n; closeModal('rpSv'); rpDraw(); showToast('✅ تم حفظ التقرير','success'); }catch(e){ b.disabled=false; showToast(e.message,'danger'); }
+}
+async function rpDelete(){
+  const x=RP.saved.find(z=>z.id===RP.cur); if(!x||!confirm(`حذف التقرير المحفوظ «${x.title}»؟${x.shared?'\nهيختفي من عند كل المستخدمين.':''}`)) return;
+  try{ await callRPC('worker_report_delete_v57',{p_id:x.id}); RP.saved=RP.saved.filter(z=>z!==x); RP.cur=null; rpDraw(); showToast('✅ تم الحذف','success'); }catch(e){ showToast(e.message,'danger'); }
+}
+
 async function renderWorkers(){
   if(!canViewWorkers()) return showError('content', 'غير مصرح لك بالوصول إلى سجل المشتغلين');
   setBreadcrumb([{label:'المشتغلون'}]);
@@ -5531,6 +5679,7 @@ async function renderWorkers(){
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="openWorkerReports()">📊 تقارير</button>
           ${canImportWorkers() ? `
             <button class="btn btn-outline" onclick="openBulkImportModal()">
               📥 استيراد Excel
