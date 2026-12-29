@@ -2817,6 +2817,21 @@ function contractAr(t){
   }[t] || t || '—';
 }
 
+/* V54: birth date and age come from the national ID. From 60 on the worker is shown as retired instead of his contract type */
+function nidInfo(v){
+  const m=/^([23])(\d\d)(\d\d)(\d\d)\d{7}$/.exec(String(v||'')); if(!m) return null;
+  const y=(m[1]==='2'?1900:2000)+ +m[2],mo=+m[3],d=+m[4],x=new Date(Date.UTC(y,mo-1,d)); if(x.getUTCMonth()!==mo-1||x.getUTCDate()!==d) return null;
+  const [cy,cm,cd]=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo'}).format(new Date()).split('-').map(Number);
+  return {birth:`${y}-${m[3]}-${m[4]}`,age:cy-y-((cm<mo||(cm===mo&&cd<d))?1:0)};
+}
+const isRetired=w=>(nidInfo(w?.national_id)?.age??0)>=60;
+const workerTypeAr=w=>isRetired(w)?'بالمعاش':contractAr(w.contract_type);
+const workerTypeBadge=w=>isRetired(w)?'<span class="badge badge-danger">بالمعاش</span>':contractBadge(w.contract_type);
+document.addEventListener('input',e=>{
+  if(e.target.id!=='ai_nid'&&e.target.id!=='ew_nid') return; const el=e.target,i=nidInfo(el.value.trim()); let h=el.parentElement.querySelector('.nid-h');
+  if(!h){ h=document.createElement('div'); h.className='nid-h'; h.setAttribute('role','status'); h.style.cssText='font-size:13px;margin-top:5px'; el.parentElement.appendChild(h); }
+  h.style.color=i&&i.age>=60?'#B3261E':'#4A5A6A'; h.textContent=!i?'':`تاريخ الميلاد ${i.birth} · السن ${i.age} سنة${i.age>=60?'. لا يُسمح بتسجيل من بلغ 60 سنة':''}`;
+});
 function contractBadge(t){
   if(t === 'internal') return '<span class="badge badge-success">موظف داخلي</span>';
   if(t === 'outsourced') return '<span class="badge badge-amber">استعانة</span>';
@@ -2841,7 +2856,7 @@ const JOB_POSITIONS=Object.assign({},...JOB_POSITION_GROUPS.map(g=>g.items));
 const JOB_TOP_LEVELS=['الممتازة','العالية','مدير عام'];
 
 /* Reason an internal employee is not available for field work, or '' when available. */
-function jobBlockReason(w){
+function jobBlockReason(w){ if(isRetired(w)) return 'بالمعاش';
   if(!w || w.contract_type!=='internal') return '';
   if(w.field_eligible_override===true) return '';
   if(w.field_eligible_override===false) return 'قرار إداري: '+(w.field_override_reason||'غير متاح للعمل الميداني');
@@ -3147,6 +3162,7 @@ function canExportWorkers(){ return ['admin','project_manager'].includes(profile
 function canExportAssignmentRoster(){ return ['admin','project_manager','region','office'].includes(profile?.role); }
 function canViewWorkerAssignments(){ return ['admin','project_manager','region','office','followup'].includes(profile?.role); }
 function canViewWorkerFinance(){ return ['admin','project_manager','followup'].includes(profile?.role); }
+function canViewWorkerPenalties(){ return ['admin','project_manager','region','followup'].includes(profile?.role); }
 function canUploadWorkerMedia(){ return ['admin','region','office'].includes(profile?.role); }
 
 const WORKER_MEDIA_DEFS = [
@@ -5598,6 +5614,7 @@ ${isAdmin()?`          <button class="filter-pill ${state.workerFilter==='archiv
             <option value="outsourced" ${state.workerTypeFilter==='outsourced'?'selected':''}>استعانة</option>
             <option value="external" ${state.workerTypeFilter==='external'?'selected':''}>خارج الجهاز</option>
             ${extraContractOptionsV25(state.workerTypeFilter)}
+            <option value="retired" ${state.workerTypeFilter==='retired'?'selected':''}>بالمعاش</option>
           </select>
 
           <select class="filter-select" onchange="setWorkerFieldFilter(this.value)">
@@ -5643,7 +5660,7 @@ function renderWorkersResultsArea(){
     filtered = filtered.filter(w => w.current_project_id === state.workerProjectFilter);
   }
   if(state.workerTypeFilter !== 'all'){
-    filtered = filtered.filter(w => w.contract_type === state.workerTypeFilter);
+    filtered = filtered.filter(w => state.workerTypeFilter==='retired' ? isRetired(w) : w.contract_type === state.workerTypeFilter && !isRetired(w));
   }
   if((state.workerFieldFilter||'all') !== 'all'){
     filtered = filtered.filter(w =>
@@ -5703,9 +5720,9 @@ function renderWorkersResultsArea(){
                   ${w.username ? `<br><span class="subtle nums">(${esc(w.username)})</span>` : ''}
                   ${jobFieldBadge(w) ? `<br>${jobFieldBadge(w)}` : ''}
                 </td>
-                <td class="nums subtle">${esc(w.national_id)}</td>
+                <td class="nums subtle">${esc(w.national_id)}${nidInfo(w.national_id)?`<br><span class="subtle">${fmtNum(nidInfo(w.national_id).age)} سنة</span>`:''}</td>
                 <td class="subtle">${esc(w.governorate_name || '—')}</td>
-                <td>${contractBadge(w.contract_type)}</td>
+                <td>${workerTypeBadge(w)}</td>
                 <td onclick="event.stopPropagation()">
                   ${profile.role==='admin' ? `
                     <select class="filter-select" style="font-size:12px;padding:4px 6px;"
@@ -5938,7 +5955,7 @@ async function renderWorkerDetail(){
           <h2 style="margin:0;">${esc(w.full_name)}</h2>
           <div class="subtle" style="margin-top:4px;">
             ${w.username ? `اليوزر: <span class="nums">${esc(w.username)}</span> · ` : ''}
-            ${statusBadge(w.status)}
+            ${statusBadge(w.status)}${isRetired(w)?' <span class="badge badge-danger">بالمعاش</span>':''}
             ${Number(w.active_assignments_count || 0) > 0
               ? (Number(w.active_assignments_count)>1?`<span class="badge badge-amber" style="margin-right:6px;">🔗 مرتبط بـ ${fmtNum(w.active_assignments_count)} مشروع</span>`:'<span class="badge badge-teal" style="margin-right:6px;">مسكّن حالياً</span>')
               : (w.status === 'active'
@@ -6008,9 +6025,11 @@ async function renderWorkerDetail(){
           <h3>📋 البيانات الأساسية</h3>
           <table style="font-size:13px;">
             <tr><td class="subtle">الرقم القومي</td><td class="nums">${esc(w.national_id)}</td></tr>
+            <tr><td class="subtle">تاريخ الميلاد</td><td class="nums">${nidInfo(w.national_id)?fmtDate(nidInfo(w.national_id).birth):'—'}</td></tr>
+            <tr><td class="subtle">السن</td><td>${nidInfo(w.national_id)?`${fmtNum(nidInfo(w.national_id).age)} سنة`:'—'}</td></tr>
             <tr><td class="subtle">الهاتف</td><td class="nums text-left">${esc(w.phone || '—')}</td></tr>
             <tr><td class="subtle">الهاتف البديل</td><td class="nums text-left">${esc(w.phone2 || '—')}</td></tr>
-            <tr><td class="subtle">طبيعه الارتباط بالعمل</td><td>${contractBadge(w.contract_type)}</td></tr>
+            <tr><td class="subtle">طبيعه الارتباط بالعمل</td><td>${workerTypeBadge(w)}${isRetired(w)?` <span class="subtle">كان: ${esc(contractAr(w.contract_type))}</span>`:''}</td></tr>
             <tr><td class="subtle">المحافظة</td><td>${esc(w.governorate_name || '—')}</td></tr>
             <tr><td class="subtle">الرقم الكودى للمعين</td><td>${esc(w.internal_employee_code || '—')}</td></tr>
             ${w.contract_type==='internal'?`
@@ -6119,7 +6138,7 @@ async function renderWorkerDetail(){
           </table>
         `}
       </div>
-      ${canViewWorkerFinance()?(queueMicrotask(()=>wpLoad(w.id)),'<div class="card" id="wpCard"><h3>⚖️ سجل الجزاءات</h3><div class="subtle"><span class="spinner"></span> جارِ التحميل...</div></div>'):''}
+      ${canViewWorkerPenalties()?(queueMicrotask(()=>wpLoad(w.id)),'<div class="card" id="wpCard"><h3>⚖️ سجل الجزاءات</h3><div class="subtle"><span class="spinner"></span> جارِ التحميل...</div></div>'):''}
     `;
   } catch(err) {
     showError('content', err.message);
@@ -6195,6 +6214,12 @@ async function renderAdmin(){
         <div class="desc">إضافة/تعديل/حذف/تعطيل</div>
       </div>
       
+      <div class="action-card" onclick="retOpen()">
+        <div class="icon">🎂</div>
+        <div class="title">بلوغ سن الستين</div>
+        <div class="desc">من قرب على المعاش ومن خرج</div>
+      </div>
+
       <div class="action-card" onclick="goToPerms()">
         <div class="icon">🔐</div>
         <div class="title">مصفوفة الصلاحيات</div>
@@ -6255,6 +6280,14 @@ async function renderAdmin(){
   `;
 }
 
+async function retOpen(){
+  let L; try{ L=await callRPC('retire_list_v54'); }catch(e){ return showToast(e.message,'danger'); }
+  const day=86400000,now=Date.now(),row=x=>{ const n=Math.ceil((Date.parse(x.on)-now)/day); return `<tr><td><button class="link-btn" onclick="closeModal('retModal');openWorker(${jsa(x.id)})">${esc(x.name)}</button>${x.manager?`<div style="color:#8A4B00;font-weight:700;font-size:12.5px">مدير: ${esc(x.manager)}</div>`:''}</td><td>${esc(x.gov||'—')}</td><td class="nums">${fmtDate(x.birth)}</td><td class="nums">${fmtDate(x.retired||x.on)}</td><td>${x.retired?'<span class="badge badge-danger">بالمعاش</span>':n<=30?`<span class="badge badge-danger">باقي ${fmtNum(Math.max(n,0))} يوم</span>`:`<span class="badge badge-amber">باقي ${fmtNum(Math.floor(n/30))} شهر</span>`}</td><td>${esc(x.projects||'—')}</td></tr>`; };
+  const S=L.filter(x=>!x.retired),R=L.filter(x=>x.retired),T=l=>`<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المحافظة</th><th>تاريخ الميلاد</th><th>بلوغ الستين</th><th>الموقف</th><th>مشروعه الحالي</th></tr></thead><tbody>${l.map(row).join('')}</tbody></table></div>`;
+  showModal('retModal',`<div class="modal-box modal-xl"><h3>🎂 بلوغ سن الستين</h3><p class="sub">يوم بلوغ الستين بيتوقف المشتغل تلقائيًا، وينتهي تسكينه. اللي اتقيّم بيكمل الدورة المفتوحة بس، واللي ما اتقيّمش بيخرج منها. والمدير وظيفته بتبقى شاغرة لحد ما تربط البديل.</p>
+    <h4>خلال 12 شهر (${fmtNum(S.length)})</h4>${S.length?T(S):'<div class="subtle">لا يوجد.</div>'}<h4 style="margin-top:16px">بالمعاش (${fmtNum(R.length)})</h4>${R.length?T(R):'<div class="subtle">لا يوجد.</div>'}
+    <div class="flex-end"><button class="btn btn-outline" onclick="closeModal('retModal')">إغلاق</button></div></div>`);
+}
 /* V52: permissions matrix. The rules come from the database catalogue; nothing is written here */
 const PX={d:null,user:'',q:'',u:null};
 const PX_R=['admin','project_manager','region','office','followup','evaluator','committee'];
@@ -7105,6 +7138,7 @@ async function submitAddIndividual(){
 
   if(!name) return showToast('الاسم مطلوب', 'danger');
   if(!/^[23][0-9]{13}$/.test(nid)) return showToast('الرقم القومي غير صحيح', 'danger');
+  if((nidInfo(nid)?.age??0)>=60) return showToast(`لا يُسمح بتسجيل مشتغل سنه 60 سنة أو أكثر (سنه ${nidInfo(nid).age} سنة)`, 'danger');
   if(!nidExpiry) return showToast('تاريخ انتهاء بطاقة الرقم القومي مطلوب', 'danger');
   if(!/^01[0125][0-9]{8}$/.test(phone)) return showToast('رقم الهاتف غير صحيح', 'danger');
   if(!gender) return showToast('النوع مطلوب', 'danger');
@@ -11414,6 +11448,7 @@ function processImportRows(rows, existingIndividuals){
       const issues = [];
       if(!extracted.full_name) issues.push('الاسم مفقود');
       if(!isValidNationalId(nid)) issues.push('الرقم القومي غير مطابق للتنسيق الرسمي');
+      else if((nidInfo(nid)?.age??0)>=60) issues.push(`سنه ${nidInfo(nid).age} سنة: لا يُسمح بتسجيل من بلغ 60 سنة`);
       if(extracted.phone && !isValidEgyptPhone(extracted.phone)) issues.push('رقم الهاتف الأساسي غير صحيح');
       if(!extracted.governorate_id) issues.push('المحافظة غير معروفة أو مفقودة');
       if(extracted.job_group==='__invalid__') issues.push('المجموعة الوظيفية غير معروفة');
@@ -11708,8 +11743,10 @@ function workerExcelFields(w){
     'الاسم الرباعي': w.full_name,
     'اليوزر': w.username || '',
     'الرقم القومي': w.national_id,
+    'تاريخ الميلاد': nidInfo(w.national_id)?.birth||'',
+    'السن': nidInfo(w.national_id)?.age??'',
     'النوع': genderToDisplay(w.gender),
-    'نوع التعاقد': contractAr(w.contract_type),
+    'نوع التعاقد': workerTypeAr(w),
     'الرقم الكودي': w.internal_employee_code || '',
     'حالة المشتغل': statusAr(w.status),
     'المحافظة': w.governorate_name || '',
@@ -34397,10 +34434,23 @@ async function evDistImport(el){
     if(bad.length||!seen) return alert(`الكشف ما اترفعش:\n${bad.slice(0,15).join('\n')||'مفيش موظفين في الملف'}${bad.length>15?`\nو${bad.length-15} غيرهم`:''}`);
     const n=[...to.values()].reduce((a,b)=>a+b.length,0); if(!n) return showToast('مفيش تغييرات في الكشف','success');
     if(!confirm(`${n} موظف هيتنقلوا إلى ${to.size} وحدة. تأكيد؟`)) return;
-    await evDo(async()=>{ for(const [u,ids] of to) await callRPC('eval_move_staff_v33',{p_ids:ids,p_unit:u}); return n; },k=>`✅ تم توزيع ${k} موظف`);
+    await evMoveRun([...to]);
   }catch(e){ showToast(e.message,'danger'); }
 }
-async function evMove(must){ const ids=[...document.querySelectorAll('.evMv:checked')].map(x=>x.value); if(must&&!document.getElementById('evMvTo').value) return showToast('اختر المكتب أو الإدارة','danger'); if(!ids.length) return showToast('حدد موظفًا واحدًا على الأقل','danger'); if(await evDo(()=>callRPC('eval_move_staff_v33',{p_ids:ids,p_unit:document.getElementById('evMvTo').value||null}),n=>`✅ تم نقل ${n} موظف`)) closeModal('evPplModal'); }
+/* V54: [[unit,[ids]],…]; asks once when some of them are rated somewhere else in the open cycle */
+async function evMoveAsk(L){
+  const C=await Promise.all(L.map(([u,ids])=>callRPC('eval_move_check_v54',{p_ids:ids,p_unit:u||null}))),n=C.reduce((s,c)=>s+c.n,0),k=C.reduce((s,c)=>s+c.rated,0); if(!n) return 'stay';
+  return new Promise(done=>{ window.evMvDone=v=>{ closeModal('evMvAsk'); done(v); };
+    showModal('evMvAsk',`<div class="modal-box"><h3>📝 دورة «${esc(C.find(c=>c.n).title)}» مفتوحة</h3><p>${fmtNum(n)} من المحددين ليهم تقييم في الدورة عند مكتبهم القديم. يتقيّموا فين؟</p>
+      <label style="display:block;margin:8px 0"><input type="radio" name="evMvC" value="move" checked style="width:16px;height:16px;min-height:0"> يتنقلوا في الدورة للمكتب الجديد${k?` <strong style="color:#B3261E">(تقييم ${fmtNum(k)} منهم هيتمسح ويتقيّموا من الأول)</strong>`:''}</label>
+      <label style="display:block;margin:8px 0"><input type="radio" name="evMvC" value="stay" style="width:16px;height:16px;min-height:0"> يفضلوا في الدورة دي عند مكتبهم القديم</label>
+      <div class="flex-end"><button class="btn btn-outline" onclick="evMvDone(null)">إلغاء</button><button class="btn btn-primary" onclick="evMvDone(document.querySelector('input[name=evMvC]:checked').value)">نقل</button></div></div>`); });
+}
+async function evMoveRun(L){
+  let c; try{ c=await evMoveAsk(L); }catch(e){ showToast(e.message,'danger'); return false; } if(!c) return false;
+  return evDo(async()=>{ let n=0,y=0; for(const [u,ids] of L){ const r=await callRPC('eval_move_staff_v54',{p_ids:ids,p_unit:u||null,p_cycle:c}); n+=r.n; y+=r.cycle; } return [n,y]; },([n,y])=>`✅ تم نقل ${n} موظف${y?`، و${y} اتنقلوا في دورة التقييم`:''}`);
+}
+async function evMove(must){ const ids=[...document.querySelectorAll('.evMv:checked')].map(x=>x.value),u=document.getElementById('evMvTo').value; if(must&&!u) return showToast('اختر المكتب أو الإدارة','danger'); if(!ids.length) return showToast('حدد موظفًا واحدًا على الأقل','danger'); if(await evMoveRun([[u,ids]])) closeModal('evPplModal'); }
 function evManager(id){
   const u=EV.S.units.find(x=>x.id===id),near=EV.S.people.filter(p=>p.unit_id===id),far=EV.S.people.filter(p=>p.unit_id!==id),mgr=new Map(EV.S.units.filter(x=>x.staff_id&&x.id!==id).map(x=>[x.staff_id,x.name])),o=L=>L.map(p=>`<option value="${esc(p.id)}" ${p.id===u.staff_id?'selected':''}>${esc(p.name)}${mgr.has(p.id)?' — مدير '+esc(mgr.get(p.id)):p.job?' — '+esc(evJob(p.job)):''}</option>`).join('');
   const pos=EV.P.get(id); EV.mgrUnit=id;
