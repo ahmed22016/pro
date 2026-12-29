@@ -10540,6 +10540,7 @@ async function renderProjectStructureTab(proj, govIds){
       byGov[s.governorate_id][s.role + 's'].push(s);
     });
 
+    state.structPrint={id:proj.id,slots:slots||[],govs:[...govIds]};
     const canEdit = pmOk('p_slots',isCentral(),proj.id);
     const canAssign = pmOk('s_new',['admin','region','office','project_manager'].includes(profile?.role),proj.id);
     const blockedRowsV19 = await blockedPromiseV19;
@@ -10550,6 +10551,7 @@ async function renderProjectStructureTab(proj, govIds){
         <div class="flex-between" style="margin-bottom:14px;">
           <h3 style="margin:0;">🧩 الهيكل التنظيمي — ${(slots||[]).length} خانة · ${(slots||[]).filter(x=>x.individual_id).length} مسكّن · ${(slots||[]).filter(x=>!x.individual_id).length} شاغر</h3>
           <div style="display:flex;gap:8px;">
+            <button class="btn btn-primary btn-sm" onclick="stPdf()">🖨️ الهيكل PDF</button>
             ${assignmentExportButton(proj.id)}
             ${canEdit ? `
               <button class="btn btn-amber btn-sm" onclick="openAddStructureSlotModal(${jsa(proj.id)})">
@@ -12166,6 +12168,11 @@ async function exportProjectRewardsV59(projectId,button){
   }catch(e){ showToast('تعذر التنزيل: '+e.message,'danger'); }finally{ button.disabled=false; }
 }
 
+/* place of every slot code in the tree as the structure tab shows it */
+function stOrder(slots){
+  const K=new Map(),m=new Map(),L=[...slots].sort(c1202SlotOrder); for(const s of L){ const p=s.parent_slot_id||''; if(!K.has(p)) K.set(p,[]); K.get(p).push(s); }
+  const go=s=>{ if(m.has(String(s.code))) return; m.set(String(s.code),m.size); (K.get(s.id)||[]).forEach(go); }; L.filter(s=>s.role==='supervisor').forEach(go); return m;
+}
 async function exportAssignmentRoster(projectId,button){
   if(!canExportAssignmentRoster()) return showToast('غير مصرح بتصدير بيانات المشتغلين','danger');
   if(button.disabled) return;
@@ -12217,10 +12224,16 @@ async function exportAssignmentRoster(projectId,button){
         'تاريخ آخر تحديث':w.updated_at ? fmtDate(w.updated_at) : ''
       });
     }
-    rows.sort((a,b)=>c1202CodeOrder.compare(a['كود الهيكل'],b['كود الهيكل']));
+    const ord=stOrder(await c12024ReadStructure(projectId).catch(()=>[])),at=r=>ord.get(r['كود الهيكل'])??1e9;
+    rows.sort((a,b)=>at(a)-at(b)||(a['كود الهيكل']<b['كود الهيكل']?-1:1));
     await ensureXLSXV11();
     const columnWidths=Object.keys(rows[0]).map(key=>({wch:Math.min(48,Math.max(14,key.length+3,...rows.slice(0,50).map(r=>String(r[key] ?? '').length+3)))}));
-    exportToExcel__impl([{name:'تسكين المشروع',rows,columnWidths}],`تسكين_${String(project.code || projectId).replace(/[^\w-]/g,'_')}.xlsx`);
+    const file=`تسكين_${String(project.code || projectId).replace(/[^\w-]/g,'_')}.xlsx`; if(!c1202AssertExport(file)) return;
+    let X=XLSX,styled=true; try{ X=await loadXLSXStyleLib(); }catch(e){ styled=false; }
+    const wb=X.utils.book_new(),ws=X.utils.json_to_sheet(rows),N=Object.keys(rows[0]).length,FL={'مشرف':'FFDCE8F5','مراجع':'FFF0F7F5'}; ws['!cols']=columnWidths; ws['!autofilter']={ref:ws['!ref']}; wb.Workbook={Views:[{RTL:true}]};
+    if(styled) for(let r=0;r<=rows.length;r++) for(let c=0;c<N;c++){ const x=ws[X.utils.encode_cell({r,c})]; if(!x) continue; const role=r?rows[r-1]['دور التسكين']:'',fl=r?FL[role]:'FF123A63',br={style:'thin',color:{rgb:'FFC3CDD7'}};
+      x.s={font:{name:'Arial',sz:11,bold:!r||!!fl,color:{rgb:r?'FF000000':'FFFFFFFF'}},alignment:{horizontal:r?'right':'center',vertical:'center',readingOrder:2,indent:r&&c===1?({'مراجع':1,'باحث':2}[role]||0):0},border:{top:br,bottom:br,left:br,right:br},...(fl?{fill:{patternType:'solid',fgColor:{rgb:fl}}}:{})}; }
+    X.utils.book_append_sheet(wb,ws,'تسكين المشروع'); X.writeFile(wb,file); showToast('✅ تم تجهيز الملف','success');
   }catch(err){
     showToast('تعذر تصدير التسكين: '+err.message,'danger');
   }finally{
@@ -31302,7 +31315,7 @@ async function renderProjectExecutionV11Tab(proj){
   const exSixth=executionRC1O.sixthNo?Number(executionRC1O.sixthNo):null;
 
   try{
-    const [canManage, report, frameStatsRows, sixthRows] = await Promise.all([
+    const [canManage, report, frameStatsRows, sixthRows, exSlots] = await Promise.all([
       callRPC('can_manage_field_execution_v11',{
         p_project_id:proj.id
       }),
@@ -31318,12 +31331,14 @@ async function renderProjectExecutionV11Tab(proj){
         p_project_id:proj.id,
         p_cycle_id:executionCycleIdRC1O(proj)
       }).catch(()=>[]),
-      loadExecutionSixthsV12(proj)
+      loadExecutionSixthsV12(proj),
+      c12024ReadStructure(proj.id).catch(e=>{ console.warn('[execution supervisors]',e?.message||e); return []; })
     ]);
 
     executionRC1O.canManage=!!canManage;
     executionRC1O.report=report||[];
     executionRC1O.sixthRows=sixthRows;
+    executionRC1O.slots=new Map((exSlots||[]).map(s=>[s.id,s]));
 
     const sixthRow=exSixth?(sixthRows||[]).find(r=>Number(r.sixth_no)===exSixth):null;
     const frameStats=exSixth
@@ -31346,7 +31361,7 @@ async function renderProjectExecutionV11Tab(proj){
           <h3 style="margin:0;">📈 أرصدة التنفيذ الميداني</h3>
           <div class="subtle">
             المستهدف مشتق تلقائيًا من الإسناد الفعلي للإطار ·
-            الترتيب: المحافظة ← المراجع ← الباحثون
+            الترتيب: المحافظة ← المشرف ← المراجع ← الباحثون
           </div>
         </div>
 
@@ -31357,6 +31372,8 @@ async function renderProjectExecutionV11Tab(proj){
               📥 استيراد موقف الاستمارات
             </button>` : ''}
 
+          <button class="btn btn-primary btn-sm" onclick="exReportXlsx(this)">⬇ التقرير Excel</button>
+          <button class="btn btn-primary btn-sm" onclick="exReportPdf()">🖨️ التقرير PDF</button>
           <button class="btn btn-outline btn-sm"
                   onclick="exportExecutionBalancesV11(${jsa(proj.id)})">
             ⬇ تصدير موقف الاستمارات
@@ -31525,114 +31542,86 @@ function renderExecutionHierarchyRC1O(rows){
       </div>`;
   }
 
-  const govMap=new Map();
-
-  for(const r of [...rows].sort(c1202SlotOrder)){
-    const gKey=String(r.governorate_id);
-    if(!govMap.has(gKey)){
-      govMap.set(gKey,{
-        id:r.governorate_id,
-        code:r.governorate_code,
-        name:r.governorate_name,
-        reviewers:new Map(),
-        rows:[]
-      });
-    }
-    const g=govMap.get(gKey);
-    g.rows.push(r);
-
-    const rvKey=r.reviewer_slot_id || '__no_reviewer__';
-    if(!g.reviewers.has(rvKey)){
-      g.reviewers.set(rvKey,{
-        id:r.reviewer_slot_id,
-        code:r.reviewer_code||'',
-        name:r.reviewer_name||'بدون مراجع مسكن',
-        rows:[]
-      });
-    }
-    g.reviewers.get(rvKey).rows.push(r);
-  }
-
-  let html='';
-
-  for(const g of govMap.values()){
-    const gt=g.rows;
-    html+=`
+  return exTree(rows).map(g=>`
       <div class="card" style="padding:0;overflow:hidden;margin-top:14px;">
         <div style="padding:14px;background:var(--navy);color:white;">
           <div class="flex-between">
-            <strong>
-              المحافظة ${esc(g.code||'')} — ${esc(g.name||'')}
-            </strong>
-            <span class="nums">
-              المستهدف ${fmtNum(executionSumRC1O(gt,'target_count'))}
-            </span>
+            <strong>المحافظة ${esc(g.code)} — ${esc(g.name)}</strong>
+            <span class="nums">المستهدف ${fmtNum(executionSumRC1O(g.rows,'target_count'))}</span>
           </div>
         </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>الكود</th>
-                <th>الاسم / المستوى</th>
-                <th>المستهدف</th>
-                <th>كامل</th>
-                <th>جزئي</th>
-                <th>مستبعد</th>
-                <th>جاري</th>
-                <th>لم يبدأ</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>`;
-
-    for(const rv of g.reviewers.values()){
-      const rr=rv.rows;
-      html+=`
-        <tr style="background:#f4f7fb;font-weight:800;">
-          <td class="nums">${esc(rv.code||'—')}</td>
-          <td>👁️ المراجع: ${esc(rv.name)}</td>
-          <td class="nums">${fmtNum(executionSumRC1O(rr,'target_count'))}</td>
-          <td class="nums">${fmtNum(executionSumRC1O(rr,'full_count'))}</td>
-          <td class="nums">${fmtNum(executionSumRC1O(rr,'partial_count'))}</td>
-          <td class="nums">${fmtNum(executionSumRC1O(rr,'excluded_count'))}</td>
-          <td class="nums">${fmtNum(executionSumRC1O(rr,'in_progress_count'))}</td>
-          <td class="nums">${fmtNum(executionSumRC1O(rr,'not_started_count'))}</td>
-          <td></td>
-        </tr>`;
-
-      for(const r of rr){
-        html+=`
-          <tr>
-            <td class="nums"><strong>${esc(r.researcher_code||'—')}</strong></td>
-            <td style="padding-right:28px;">
-              🔎 ${esc(r.researcher_name||'—')}
-            </td>
-            <td class="nums">${fmtNum(r.target_count)}</td>
-            <td class="nums">${fmtNum(r.full_count)}</td>
-            <td class="nums">${fmtNum(r.partial_count)}</td>
-            <td class="nums">${fmtNum(r.excluded_count)}</td>
-            <td class="nums">${fmtNum(r.in_progress_count)}</td>
-            <td class="nums">${fmtNum(r.not_started_count)}</td>
-            <td>
-              <button class="link-btn"
-                      onclick="openResearcherExecutionFormsRC1O(${jsa(r.researcher_assignment_id)})">
-                الاستمارات
-              </button>
-            </td>
-          </tr>`;
-      }
-    }
-
-    html+=`
-            </tbody>
-          </table>
-        </div>
-      </div>`;
+        <div class="table-wrap"><table>
+          <thead><tr><th>الكود</th><th>الاسم / المستوى</th>${EX_COLS.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead>
+          <tbody>${g.lines.map(l=>`
+            <tr style="${l.k==='sup'?'background:#dce8f5;font-weight:800;':l.k==='rev'?'background:#f4f7fb;font-weight:800;':''}">
+              <td class="nums"><strong>${esc(l.code||'—')}</strong></td>
+              <td style="padding-right:${EX_LV[l.k][2]}px;">${EX_LV[l.k][0]} ${l.k==='res'?'':EX_LV[l.k][1]+': '}${esc(l.name)}</td>
+              ${EX_COLS.map(c=>`<td class="nums">${fmtNum(executionSumRC1O(l.rows,c[0]))}</td>`).join('')}
+              <td>${l.k==='res'?`<button class="link-btn" onclick="openResearcherExecutionFormsRC1O(${jsa(l.rows[0].researcher_assignment_id)})">الاستمارات</button>`:''}</td>
+            </tr>`).join('')}</tbody>
+        </table></div>
+      </div>`).join('');
+}
+const EX_COLS=[['target_count','المستهدف'],['full_count','كامل'],['partial_count','جزئي'],['excluded_count','مستبعد'],['in_progress_count','جاري'],['not_started_count','لم يبدأ']];
+const EX_LV={sup:['👔','المشرف',10],rev:['👁️','المراجع',28],res:['🔎','باحث',50]};
+/* governorate > supervisor > reviewer > researcher, as flat lines. The report has no supervisor, so he comes from the project structure */
+function exTree(rows){
+  const G=new Map(),S=executionRC1O.slots||new Map(),get=(m,k,f)=>{ if(!m.has(k)) m.set(k,f()); return m.get(k); };
+  for(const r of [...(rows||[])].sort(c1202SlotOrder)){
+    const g=get(G,String(r.governorate_id),()=>({code:r.governorate_code||'',name:r.governorate_name||'',rows:[],sup:new Map()}));
+    const sl=S.get(S.get(r.reviewer_slot_id)?.parent_slot_id),pre=String(r.reviewer_code||r.researcher_code||'').slice(0,4);
+    const s=get(g.sup,sl?.id||pre,()=>({code:sl?.code||pre,name:sl?(sl.individuals?.full_name||'شاغر'):'غير محدد',rows:[],rev:new Map()}));
+    const v=get(s.rev,r.reviewer_slot_id||'-',()=>({code:r.reviewer_code||'',name:r.reviewer_name||'بدون مراجع مسكن',rows:[]}));
+    g.rows.push(r); s.rows.push(r); v.rows.push(r);
   }
-
-  return html;
+  return [...G.values()].map(g=>({...g,lines:[...g.sup.values()].flatMap(s=>[{k:'sup',...s},...[...s.rev.values()].flatMap(v=>[{k:'rev',...v},...v.rows.map(r=>({k:'res',code:r.researcher_code||'',name:r.researcher_name||'—',rows:[r]}))])])}));
+}
+function exScope(){
+  const p=state.activeProjectCache||{},g=executionRC1O.selectedGovernorateId;
+  return [p.name||'',g?'محافظة '+govName(Number(g)):'كل المحافظات المتاحة',p.project_mode==='recurring'?'دورة '+(state.projectCycles?.find(c=>c.id===state.activeCycleId)?.cycle_code||''):'',executionRC1O.sixthNo?frameSixthLabelV12(executionRC1O.sixthNo):'',prDate()].filter(Boolean);
+}
+const prDate=()=>new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo'}).format(new Date());
+const prName=s=>String(s).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim().slice(0,110);
+async function exReportXlsx(b){
+  const R=executionRC1O.report; if(!R.length) return showToast('لا توجد استمارات مسندة في النطاق الحالي','danger');
+  const S=exScope(),file='موقف_التنفيذ_'+prName(`تقرير ${S[0]} ${S[1]}`)+'.xlsx'; if(!c1202AssertExport(file)) return; b.disabled=true;
+  try{
+    await ensureXLSXV11(); let X=XLSX,styled=true; try{ X=await loadXLSXStyleLib(); }catch(e){ styled=false; }
+    const A=[['أرصدة التنفيذ الميداني'],[S.join(' — ')],[],['الكود','المستوى','الاسم',...EX_COLS.map(c=>c[1])]],K=['title','sub','','head'],N=EX_COLS.length+3,sum=x=>EX_COLS.map(c=>executionSumRC1O(x,c[0]));
+    for(const g of exTree(R)){
+      A.push([g.code,'المحافظة',g.name,...sum(g.rows)]); K.push('gov');
+      for(const l of g.lines){ A.push([l.code,EX_LV[l.k][1],rpXl(l.name),...sum(l.rows)]); K.push(l.k); }
+    }
+    A.push(['','','الإجمالي',...sum(R)]); K.push('gov');
+    const ws=X.utils.aoa_to_sheet(A),wb=X.utils.book_new(),br={style:'thin',color:{rgb:'FF9AA7B5'}},F={gov:['FF123A63','FFFFFFFF'],head:['FFD9D9D9','FF000000'],sup:['FFDCE8F5','FF000000'],rev:['FFF4F7FB','FF000000']};
+    ws['!cols']=[12,12,38,...EX_COLS.map(()=>11)].map(wch=>({wch})); ws['!merges']=[0,1].map(r=>({s:{r,c:0},e:{r,c:N-1}}));
+    if(styled) K.forEach((k,r)=>{ for(let c=0;c<N;c++){ const x=ws[X.utils.encode_cell({r,c})]; if(!x) continue; const top=k==='title'||k==='sub';
+      x.s={font:{name:'Arial',bold:k!=='res'&&k!=='sub',sz:k==='title'?15:11,color:{rgb:F[k]?.[1]||'FF000000'}},alignment:{horizontal:top||c>2||k==='head'?'center':'right',vertical:'center',readingOrder:2,indent:c===2&&!top?({rev:1,res:2}[k]||0):0},...(top?{}:{border:{top:br,bottom:br,left:br,right:br}}),...(F[k]?{fill:{patternType:'solid',fgColor:{rgb:F[k][0]}}}:{})}; } });
+    wb.Workbook={Views:[{RTL:true}]}; X.utils.book_append_sheet(wb,ws,'أرصدة التنفيذ'); X.writeFile(wb,file); showToast('✅ تم تجهيز الملف','success');
+  }catch(e){ showToast('تعذر تصدير التقرير: '+e.message,'danger'); }finally{ b.disabled=false; }
+}
+/* print page that keeps the screen colours; the browser saves it as PDF */
+function prOpen(title,sub,body,css,land){
+  const w=window.open('','_blank','width=1100,height=850'); if(!w) return showToast('تعذر فتح نافذة الطباعة — اسمح بالنوافذ المنبثقة','danger');
+  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(prName(title+' - '+sub[0]))}</title><style>*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:Tahoma,Arial,sans-serif;margin:20px;color:#14263a;font-size:12px}h1{font-size:19px;text-align:center;margin:0 0 5px}.s{text-align:center;margin:0 0 14px;font-size:13px}.b{position:sticky;top:0;text-align:center;padding:8px;background:#fff}.b button{font:700 15px Tahoma;padding:9px 22px;border:0;border-radius:8px;background:#0D55A3;color:#fff;cursor:pointer}.n{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}@page{size:A4 ${land?'landscape':'portrait'};margin:10mm}@media print{.b{display:none}body{margin:0}}${css}</style></head><body><div class="b"><button onclick="window.print()">🖨️ طباعة / حفظ PDF</button></div><h1>${esc(title)}</h1><p class="s">${esc(sub.join(' — '))}</p>${body}</body></html>`);
+  w.document.close(); setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} },400);
+}
+function exReportPdf(){
+  const R=executionRC1O.report; if(!R.length) return showToast('لا توجد استمارات مسندة في النطاق الحالي','danger');
+  const td=x=>EX_COLS.map(c=>`<td class="n">${fmtNum(executionSumRC1O(x,c[0]))}</td>`).join(''),hd=`<th style="width:80px">الكود</th><th>الاسم / المستوى</th>${EX_COLS.map(c=>`<th style="width:66px">${c[1]}</th>`).join('')}`;
+  prOpen('أرصدة التنفيذ الميداني',exScope(),`<table class="tot"><thead><tr><th>الإجمالي</th>${EX_COLS.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody><tr><td>${exTree(R).length} محافظة</td>${td(R)}</tr></tbody></table>`+
+    exTree(R).map(g=>`<table><thead><tr class="g"><th colspan="${EX_COLS.length+2}">المحافظة ${esc(g.code)} — ${esc(g.name)}<span>المستهدف ${fmtNum(executionSumRC1O(g.rows,'target_count'))}</span></th></tr><tr>${hd}</tr></thead><tbody>${g.lines.map(l=>`<tr class="${l.k}"><td class="n">${esc(l.code||'—')}</td><td>${EX_LV[l.k][0]} ${l.k==='res'?'':EX_LV[l.k][1]+': '}${esc(l.name)}</td>${td(l.rows)}</tr>`).join('')}</tbody></table>`).join(''),
+    `table{width:100%;border-collapse:collapse;margin-bottom:12px}th,td{border:1px solid #9aa7b5;padding:4px 6px;text-align:center}td:nth-child(2){text-align:right}th{background:#e6ebf1}tr{break-inside:avoid}.g th{background:#123A63;color:#fff;text-align:right;font-size:13px;padding:7px 10px}.g span{float:left}.sup td{background:#dce8f5;font-weight:700}.rev td{background:#f4f7fb;font-weight:700}.sup,.rev{break-after:avoid}.rev td:nth-child(2){padding-right:22px}.res td:nth-child(2){padding-right:40px}.tot td{font-weight:700;font-size:14px;text-align:center!important}`);
+}
+/* the structure tab as it looks on screen */
+function stPdf(){
+  const x=state.structPrint; if(!x||x.id!==state.activeProjectId) return showToast('حدّث صفحة الهيكل الأول','danger');
+  const kids=(id,l)=>l.filter(s=>s.parent_slot_id===id),R={supervisor:['👔','مشرف'],reviewer:['📝','مراجع'],researcher:['🔍','باحث']},on=l=>l.filter(s=>s.individual_id).length;
+  const node=s=>`<div class="d ${s.role}"><i>${R[s.role][0]}</i><b class="n">${esc(s.code)}</b><u>${R[s.role][1]}</u><span>${s.individual_id?esc(s.individuals?.full_name||'—'):'— شاغر —'}</span>${s.individual_id?'<em>مسكَّن</em>':'<em class="v">شاغر</em>'}</div>`;
+  prOpen('الهيكل التنظيمي',[state.activeProjectCache?.name||'',`${x.slots.length} خانة · ${on(x.slots)} مسكّن · ${x.slots.length-on(x.slots)} شاغر`,prDate()],
+    x.govs.map(g=>{ const l=x.slots.filter(s=>Number(s.governorate_id)===Number(g)); if(!l.length) return '';
+      return `<section><h2>🏛️ ${esc(govName(g))} <small class="n">(${esc(govCode(g))})</small><span>${on(l)} مسكّن · ${l.length-on(l)} شاغر · ${l.length} إجمالي</span></h2>${l.filter(s=>s.role==='supervisor').map(s=>`${node(s)}<div class="c">${kids(s.id,l).map(v=>`<div class="k">${node(v)}<div class="c">${kids(v.id,l).map(node).join('')}</div></div>`).join('')}</div>`).join('')}</section>`; }).join(''),
+    `section{border:1px solid #cdd8e3;border-radius:10px;padding:10px 12px;margin-bottom:12px}h2{font-size:15px;margin:0 0 8px;border-bottom:2px solid #123A63;padding-bottom:6px;break-after:avoid}h2 span{float:left;font-size:12px;color:#0B4482}.d{display:flex;align-items:center;gap:8px;border:1px solid #dbe4ec;border-right:4px solid #d5a34b;border-radius:7px;padding:4px 9px;margin-bottom:4px;break-inside:avoid;font-size:12px}.d.supervisor{border-right-color:#12529a;background:#eaf2fb;font-weight:700;break-after:avoid}.d.reviewer{border-right-color:#087f70;background:#eefaf7;break-after:avoid}.d i,.d u{font-style:normal;text-decoration:none}.d u{color:#40566b;min-width:36px}.d span{flex:1;font-weight:700}.d em{font-style:normal;font-size:11px;font-weight:700;color:#0a6b3d;background:#e2f6ea;border-radius:9px;padding:1px 9px}.d em.v{color:#8a4b00;background:#fff0d6}.c{margin-right:22px;border-right:1px dashed #b8c6d4;padding-right:10px}.k{break-inside:avoid}`);
 }
 
 /* V12: متابعة التنفيذ حسب السدس */
