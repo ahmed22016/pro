@@ -9852,103 +9852,43 @@ function wNext2(){
   route();
 }
 
+/* V62: which levels the project has. Reviewer and researcher always; the code keeps its five groups either way */
+function wLv(){ return wizard.data.lv ||= {co:false,sup:true}; }
+function wCount(gid){ const p=wizard.data.plan[gid]||{supervisors:0,reviewers:0,researchers:0},v=wLv(),k=v.sup?p.supervisors:1; const c={co:v.co?1:0,sup:v.sup?p.supervisors:0,rev:k*p.reviewers,res:k*p.reviewers*p.researchers}; c.all=c.co+c.sup+c.rev+c.res; return c; }
+function wSum(){ return wizard.data.govIds.map(wCount).reduce((a,c)=>{ for(const k in c) a[k]=(a[k]||0)+c[k]; return a; },{}); }
+function wSetLv(k,on){ wLv()[k]=on; renderWStep3(); }
+const SLOT_GROUPS=[['المحافظة','12'],['المنسق','01'],['المشرف','01'],['المراجع','02'],['الباحث','03']];
+function slotGuide(v){
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 6px" role="img" aria-label="الكود خمس مجموعات: المحافظة ثم المنسق ثم المشرف ثم المراجع ثم الباحث">${SLOT_GROUPS.map(([n,x],i)=>{ const off=v&&((i===1&&!v.co)||(i===2&&!v.sup)); return `<span style="border:1px solid ${off?'#c8d3de':'#9DBAD6'};background:${off?'#f5f7f9':'#eaf3fc'};border-radius:9px;padding:6px 14px;text-align:center"><b class="nums" style="display:block;font-size:17px">${x}</b><small>${n}${off?' (في الكود بس)':''}</small></span>`; }).join('')}</div>`;
+}
 function renderWStep3(){
-  const d = wizard.data;
-  let totalSup = 0, totalRev = 0, totalRes = 0;
-  
-  d.govIds.forEach(gid => {
-    const p = d.plan[gid] || {supervisors:0, reviewers:0, researchers:0};
-    totalSup += p.supervisors;
-    totalRev += p.supervisors * p.reviewers;
-    totalRes += p.supervisors * p.reviewers * p.researchers;
-  });
-  const totalCodes = totalSup + totalRev + totalRes;
-  
-  document.getElementById('wizardBody').innerHTML = `
+  const d=wizard.data,v=wLv(),T=wSum(),num=(g,k,min)=>`<input type="number" min="${min}" value="${d.plan[g][k]}" aria-label="${esc(govName(g))}" style="width:70px;padding:6px;text-align:center;" onchange="wUpdatePlan(${g},'${k}',this.value)">`,ck=(k,on,l,s)=>`<label style="display:flex;gap:10px;align-items:flex-start;border:1px solid #D5DFE9;border-radius:10px;padding:10px 14px;margin:0;cursor:${k?'pointer':'default'}"><input type="checkbox" ${on?'checked':''} ${k?`onchange="wSetLv('${k}',this.checked)"`:'disabled'} style="width:18px;height:18px;min-height:0;margin:3px 0 0"><span><strong>${l}</strong><br><span class="subtle">${s}</span></span></label>`;
+  document.getElementById('wizardBody').innerHTML=`
     <div class="card">
       <h3>الخطوة 3: تحديد الهيكل المطلوب</h3>
-      <p class="subtle" style="margin-bottom:14px;">
-        القيم الافتراضية للتوليد. بعد الإنشاء يمكن التخصيص الكامل.
-      </p>
-      
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>المحافظة</th>
-              <th>مشرفون</th>
-              <th>مراجعون/مشرف</th>
-              <th>باحثون/مراجع</th>
-              <th>الإجمالي</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${d.govIds.map(gid => {
-              const p = d.plan[gid];
-              const codes = p.supervisors + (p.supervisors * p.reviewers) + (p.supervisors * p.reviewers * p.researchers);
-              
-              return `
-                <tr>
-                  <td><strong>${esc(govName(gid))}</strong></td>
-                  <td>
-                    <input type="number" min="1" value="${p.supervisors}" 
-                           style="width:70px;padding:6px;text-align:center;" 
-                           onchange="wUpdatePlan(${gid},'supervisors',this.value)">
-                  </td>
-                  <td>
-                    <input type="number" min="0" value="${p.reviewers}" 
-                           style="width:70px;padding:6px;text-align:center;" 
-                           onchange="wUpdatePlan(${gid},'reviewers',this.value)">
-                  </td>
-                  <td>
-                    <input type="number" min="0" value="${p.researchers}" 
-                           style="width:70px;padding:6px;text-align:center;" 
-                           onchange="wUpdatePlan(${gid},'researchers',this.value)">
-                  </td>
-                  <td class="nums" id="w-total-${gid}"><b>${codes}</b></td>
-                </tr>
-              `;
-            }).join('')}
-            <tr style="background:#F8FAFA;font-weight:800;">
-              <td>الإجمالي</td>
-              <td class="nums">${totalSup}</td>
-              <td class="nums">${totalRev}</td>
-              <td class="nums">${totalRes}</td>
-              <td class="nums" id="w-grand-total"><b>${totalCodes}</b></td>
-            </tr>
-          </tbody>
-        </table>
+      <p class="subtle" style="margin-bottom:10px;">اختار مستويات فريق العمل، وبعدها العدد في كل محافظة. بعد الإنشاء تقدر تضيف وتحذف براحتك.</p>
+      <div class="grid cols-2" style="margin-bottom:14px">
+        ${ck('co',v.co,'منسق','خانة منسق واحدة في كل محافظة')}${ck('sup',v.sup,'مشرف','لو من غيره، المراجع يبقى تحت المحافظة على طول')}
+        ${ck('',true,'مراجع','أساسي')}${ck('',true,'باحث','أساسي')}
       </div>
+      <strong>شكل الكود</strong>${slotGuide(v)}
+      <p class="subtle" style="margin:0 0 14px">الكود دايمًا 5 مجموعات، والمستوى اللي مش في الهيكل مجموعته بتتكتب 01.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المحافظة</th>${v.co?'<th>منسق</th>':''}${v.sup?'<th>مشرفون</th>':''}<th>${v.sup?'مراجعون/مشرف':'مراجعون'}</th><th>باحثون/مراجع</th><th>الإجمالي</th></tr></thead>
+        <tbody>${d.govIds.map(g=>`<tr><td><strong>${esc(govName(g))}</strong></td>${v.co?'<td class="nums">1</td>':''}${v.sup?`<td>${num(g,'supervisors',1)}</td>`:''}<td>${num(g,'reviewers',1)}</td><td>${num(g,'researchers',0)}</td><td class="nums" id="w-total-${g}"><b>${wCount(g).all}</b></td></tr>`).join('')}
+          <tr style="background:#F8FAFA;font-weight:800;"><td>الإجمالي</td>${v.co?`<td class="nums">${T.co}</td>`:''}${v.sup?`<td class="nums" id="w-t-sup">${T.sup}</td>`:''}<td class="nums" id="w-t-rev">${T.rev}</td><td class="nums" id="w-t-res">${T.res}</td><td class="nums" id="w-grand-total"><b>${T.all}</b></td></tr>
+        </tbody></table></div>
     </div>
-    
     <div class="flex-end">
       <button class="btn btn-outline" onclick="wizard.step=2; route();">← السابق</button>
       <button class="btn btn-primary" onclick="wizard.step=4; route();">التالي ←</button>
-    </div>
-  `;
+    </div>`;
 }
 
 function wUpdatePlan(gid, field, value){
-  const v = Math.max(0, parseInt(value) || 0);
-  wizard.data.plan[gid][field] = field === 'supervisors' ? Math.max(1, v) : v;
-  
-  let totalSup = 0, totalRev = 0, totalRes = 0;
-  wizard.data.govIds.forEach(id => {
-    const p = wizard.data.plan[id];
-    totalSup += p.supervisors;
-    totalRev += p.supervisors * p.reviewers;
-    totalRes += p.supervisors * p.reviewers * p.researchers;
-    
-    const el = document.getElementById(`w-total-${id}`);
-    if(el){
-      el.innerHTML = `<b>${p.supervisors + (p.supervisors * p.reviewers) + (p.supervisors * p.reviewers * p.researchers)}</b>`;
-    }
-  });
-  
-  const gt = document.getElementById('w-grand-total');
-  if(gt){
-    gt.innerHTML = `<b>${totalSup + totalRev + totalRes}</b>`;
-  }
+  const v=Math.min(99,Math.max(field==='researchers'?0:1,parseInt(value)||0)); wizard.data.plan[gid][field]=v;
+  const T=wSum(),set=(id,x)=>{ const e=document.getElementById(id); if(e) e.innerHTML=`<b>${x}</b>`; };
+  wizard.data.govIds.forEach(id=>set('w-total-'+id,wCount(id).all)); set('w-t-sup',T.sup); set('w-t-rev',T.rev); set('w-t-res',T.res); set('w-grand-total',T.all);
 }
 
 async function renderWStep4(){
@@ -10013,17 +9953,8 @@ function wNext4(){
 }
 
 function renderWStep5(){
-  const d = wizard.data;
-  let totalSup = 0, totalRev = 0, totalRes = 0;
-  
-  d.govIds.forEach(gid => {
-    const p = d.plan[gid];
-    totalSup += p.supervisors;
-    totalRev += p.supervisors * p.reviewers;
-    totalRes += p.supervisors * p.reviewers * p.researchers;
-  });
-  const totalCodes = totalSup + totalRev + totalRes;
-  
+  const d = wizard.data, T = wSum();
+
   document.getElementById('wizardBody').innerHTML = `
     <div class="card">
       <h3>الخطوة 5: تأكيد الإنشاء</h3>
@@ -10059,8 +9990,8 @@ function renderWStep5(){
           
           <div class="subtle">ملخص الهيكل</div>
           <div class="nums" style="margin-bottom:14px;">
-            ${totalSup} مشرف · ${totalRev} مراجع · ${totalRes} باحث = 
-            <b>${totalCodes} كود</b>
+            ${T.co?T.co+' منسق · ':''}${T.sup?T.sup+' مشرف · ':'بدون مشرف · '}${T.rev} مراجع · ${T.res} باحث = 
+            <b>${T.all} كود</b>
           </div>
         </div>
       </div>
@@ -10098,13 +10029,14 @@ async function commitProject(){
     
     if(e1) throw new Error('تعذر إنشاء المشروع: ' + e1.message);
 
-    const pgRows = d.govIds.map(gid => ({
+    const pgRows = d.govIds.map(gid => { const c=wCount(gid); return {
       project_id: proj.id,
       governorate_id: gid,
-      target_supervisors: d.plan[gid].supervisors,
-      target_reviewers: d.plan[gid].supervisors * d.plan[gid].reviewers,
-      target_researchers: d.plan[gid].supervisors * d.plan[gid].reviewers * d.plan[gid].researchers
-    }));
+      target_coordinators: c.co,
+      target_supervisors: c.sup,
+      target_reviewers: c.rev,
+      target_researchers: c.res
+    }; });
     
     const { error: e2 } = await sb.from('project_governorates').insert(pgRows);
     if(e2) throw new Error('تعذر ربط المحافظات: ' + e2.message);
@@ -10134,64 +10066,19 @@ async function commitProject(){
       });
     }
 
+    /* level by level; the server links every code to the one above it */
+    const L={coordinator:[],supervisor:[],reviewer:[],researcher:[]},v=wLv(),p2=n=>String(n).padStart(2,'0'),bad=[];
     for(const gid of d.govIds){
-      const plan = d.plan[gid];
-      const gCode = govCode(gid);
-
-      const sups = [];
-      for(let s = 1; s <= plan.supervisors; s++){
-        sups.push({
-          project_id: proj.id,
-          governorate_id: gid,
-          role: 'supervisor',
-          code: `${gCode}${String(s).padStart(2, '0')}`
-        });
-      }
-      if(!sups.length) continue;
-      
-      const { data: supData, error: eS } = await sb.from('structure_slots').insert(sups).select();
-      if(eS){ console.warn('مشرفون:', eS.message); continue; }
-
-      const revs = [];
-      supData.forEach(sup => {
-        for(let r = 1; r <= plan.reviewers; r++){
-          revs.push({
-            project_id: proj.id,
-            governorate_id: gid,
-            role: 'reviewer',
-            code: `${sup.code}${String(r).padStart(2, '0')}`,
-            parent_slot_id: sup.id
-          });
-        }
-      });
-      
-      let revData = [];
-      if(revs.length){
-        const { data, error: eR } = await sb.from('structure_slots').insert(revs).select();
-        if(eR){ console.warn('مراجعون:', eR.message); continue; }
-        revData = data;
-      }
-
-      const ress = [];
-      revData.forEach(rev => {
-        for(let a = 1; a <= plan.researchers; a++){
-          ress.push({
-            project_id: proj.id,
-            governorate_id: gid,
-            role: 'researcher',
-            code: `${rev.code}${String(a).padStart(2, '0')}`,
-            parent_slot_id: rev.id
-          });
-        }
-      });
-      
-      if(ress.length){
-        const { error: eRes } = await sb.from('structure_slots').insert(ress);
-        if(eRes) console.warn('باحثون:', eRes.message);
+      const plan=d.plan[gid],base=p2(govCode(gid))+'01',put=(role,code)=>L[role].push({project_id:proj.id,governorate_id:gid,role,code});
+      if(v.co) put('coordinator',base);
+      for(let s=1;s<=(v.sup?plan.supervisors:1);s++){
+        if(v.sup) put('supervisor',base+p2(s));
+        for(let r=1;r<=plan.reviewers;r++){ put('reviewer',base+p2(s)+p2(r)); for(let a=1;a<=plan.researchers;a++) put('researcher',base+p2(s)+p2(r)+p2(a)); }
       }
     }
-    
-    showToast('✅ تم إنشاء المشروع بنجاح', 'success');
+    for(const role in L) if(L[role].length&&!bad.length){ const {error}=await sb.from('structure_slots').insert(L[role]); if(error) bad.push(slotRoleAr(role)+': '+error.message); }
+    if(bad.length) showToast('المشروع اتعمل، لكن الهيكل ناقص. كمّله من صفحة الهيكل. '+bad[0],'danger');
+    else showToast('✅ تم إنشاء المشروع بنجاح', 'success');
     state.activeProjectId = proj.id;
     state.activeProjectCache = proj;
     state.tab = 'project-detail';
@@ -10509,6 +10396,17 @@ function renderProjectPhasesTab(phases){
   `;
 }
 
+/* V62: the tree starts at whoever has nobody above him, so a project may have no supervisor */
+const ST_R={coordinator:['🧭','منسق'],supervisor:['👔','مشرف'],reviewer:['📝','مراجع'],researcher:['🔍','باحث']};
+const stRoots=l=>{ const I=new Set(l.map(s=>s.id)); return l.filter(s=>!I.has(s.parent_slot_id)).sort((a,b)=>a.code<b.code?-1:1); };
+const stKids=(s,l)=>l.filter(x=>x.parent_slot_id===s.id).sort((a,b)=>a.code<b.code?-1:1);
+function stNode(s,l,canAssign,canEdit){
+  const K=stKids(s,l),r=ST_R[s.role]||['•',slotRoleAr(s.role)];
+  return `<div class="tree-node ${esc(s.role)}" ${s.role==='coordinator'?'style="border-right-color:#6b4fa0"':''}><div class="node-header"><span class="node-icon">${r[0]}</span><span class="node-code nums">${esc(s.code)}</span><span class="node-role">${r[1]}</span>
+    ${s.individual_id?`<span class="node-person">${esc(s.individuals?.full_name||'—')}</span>${blockedSeatedTagV19(s)}<span class="badge badge-success">مسكَّن</span>`:'<span class="node-person subtle">— شاغر —</span><span class="badge badge-amber">شاغر</span>'}
+    <div class="node-actions">${canAssign&&!s.individual_id?`<button class="link-btn" onclick="openAssignToSlotModal(${jsa(s.id)})">تسكين</button>`:''}${canEdit?`<button class="link-btn danger" onclick="deleteStructureSlot(${jsa(s.id)})">حذف</button>`:''}</div></div>
+    ${K.length?`<div class="tree-children">${K.map(x=>stNode(x,l,canAssign,canEdit)).join('')}</div>`:''}</div>`;
+}
 async function renderProjectStructureTab(proj, govIds){
   const body = document.getElementById('projectBody');
   body.innerHTML = `<div class="empty-rich"><div class="icon"><span class="spinner"></span></div><h3>جارِ التحميل...</h3></div>`;
@@ -10567,8 +10465,7 @@ async function renderProjectStructureTab(proj, govIds){
       
       ${govIds.map(gid => {
         const gov = byGov[gid] || { supervisors: [], reviewers: [], researchers: [] };
-        const totalSlots = (gov.supervisors?.length || 0) + (gov.reviewers?.length || 0) + (gov.researchers?.length || 0);
-        const filledSlots = [...(gov.supervisors || []), ...(gov.reviewers || []), ...(gov.researchers || [])].filter(s => s.individual_id).length;
+        const all = Object.values(gov).flat(), totalSlots = all.length, filledSlots = all.filter(s => s.individual_id).length;
         const pct = totalSlots > 0 ? Math.round(filledSlots / totalSlots * 100) : 0;
         
         return `
@@ -10594,108 +10491,7 @@ async function renderProjectStructureTab(proj, govIds){
               </div>
             ` : `
               <div class="structure-tree">
-                ${(gov.supervisors || []).map(sup => {
-                  const supReviewers = (gov.reviewers || []).filter(r => r.parent_slot_id === sup.id);
-                  
-                  return `
-                    <div class="tree-node supervisor">
-                      <div class="node-header">
-                        <span class="node-icon">👔</span>
-                        <span class="node-code nums">${esc(sup.code)}</span>
-                        <span class="node-role">مشرف</span>
-                        ${sup.individual_id ? `
-                          <span class="node-person">${esc(sup.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(sup)}
-                          <span class="badge badge-success">مسكَّن</span>
-                        ` : `
-                          <span class="node-person subtle">— شاغر —</span>
-                          <span class="badge badge-amber">شاغر</span>
-                        `}
-                        <div class="node-actions">
-                          ${canAssign && !sup.individual_id ? `
-                            <button class="link-btn" onclick="openAssignToSlotModal(${jsa(sup.id)})">
-                              تسكين
-                            </button>
-                          ` : ''}
-                          ${canEdit ? `
-                            <button class="link-btn danger" onclick="deleteStructureSlot(${jsa(sup.id)})">
-                              حذف
-                            </button>
-                          ` : ''}
-                        </div>
-                      </div>
-                      
-                      ${supReviewers.length > 0 ? `
-                        <div class="tree-children">
-                          ${supReviewers.map(rev => {
-                            const revResearchers = (gov.researchers || []).filter(r => r.parent_slot_id === rev.id);
-                            
-                            return `
-                              <div class="tree-node reviewer">
-                                <div class="node-header">
-                                  <span class="node-icon">📝</span>
-                                  <span class="node-code nums">${esc(rev.code)}</span>
-                                  <span class="node-role">مراجع</span>
-                                  ${rev.individual_id ? `
-                                    <span class="node-person">${esc(rev.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(rev)}
-                                    <span class="badge badge-success">مسكَّن</span>
-                                  ` : `
-                                    <span class="node-person subtle">— شاغر —</span>
-                                    <span class="badge badge-amber">شاغر</span>
-                                  `}
-                                  <div class="node-actions">
-                                    ${canAssign && !rev.individual_id ? `
-                                      <button class="link-btn" onclick="openAssignToSlotModal(${jsa(rev.id)})">
-                                        تسكين
-                                      </button>
-                                    ` : ''}
-                                    ${canEdit ? `
-                                      <button class="link-btn danger" onclick="deleteStructureSlot(${jsa(rev.id)})">
-                                        حذف
-                                      </button>
-                                    ` : ''}
-                                  </div>
-                                </div>
-                                
-                                ${revResearchers.length > 0 ? `
-                                  <div class="tree-children">
-                                    ${revResearchers.map(res => `
-                                      <div class="tree-node researcher">
-                                        <div class="node-header">
-                                          <span class="node-icon">🔍</span>
-                                          <span class="node-code nums">${esc(res.code)}</span>
-                                          <span class="node-role">باحث</span>
-                                          ${res.individual_id ? `
-                                            <span class="node-person">${esc(res.individuals?.full_name || '—')}</span>${blockedSeatedTagV19(res)}
-                                            <span class="badge badge-success">مسكَّن</span>
-                                          ` : `
-                                            <span class="node-person subtle">— شاغر —</span>
-                                            <span class="badge badge-amber">شاغر</span>
-                                          `}
-                                          <div class="node-actions">
-                                            ${canAssign && !res.individual_id ? `
-                                              <button class="link-btn" onclick="openAssignToSlotModal(${jsa(res.id)})">
-                                                تسكين
-                                              </button>
-                                            ` : ''}
-                                            ${canEdit ? `
-                                              <button class="link-btn danger" onclick="deleteStructureSlot(${jsa(res.id)})">
-                                                حذف
-                                              </button>
-                                            ` : ''}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    `).join('')}
-                                  </div>
-                                ` : ''}
-                              </div>
-                            `;
-                          }).join('')}
-                        </div>
-                      ` : ''}
-                    </div>
-                  `;
-                }).join('')}
+                ${stRoots(all).map(s=>stNode(s,all,canAssign,canEdit)).join('')}
               </div>
             `}
           </div>
@@ -10723,100 +10519,53 @@ async function openAddStructureSlotModal(projectId, preselectGovId = null){
     }
   }catch(err){return showToast('تعذر تحميل أكواد الهيكل: '+err.message,'danger');}
   
+  state.slotAdd = existingSlots||[];
   const modalHtml = `
     <div class="modal-box">
       <h3>+ إضافة كود للهيكل</h3>
-      <p class="sub">أضف كود جديد (مشرف / مراجع / باحث)</p>
-      
-      <div class="field" style="margin-bottom:14px;">
-        <label>المحافظة *</label>
-        <select id="slt_gov" class="input">
-          <option value="">— اختر —</option>
-          ${(govs||[]).map(g => `
-            <option value="${g.id}" ${preselectGovId === g.id ? 'selected' : ''}>
-              ${esc(g.name)}
-            </option>
-          `).join('')}
-        </select>
-      </div>
-      
-      <div class="field" style="margin-bottom:14px;">
-        <label>الدور *</label>
-        <select id="slt_role" class="input">
-          <option value="supervisor">👔 مشرف</option>
-          <option value="reviewer">📝 مراجع</option>
-          <option value="researcher">🔍 باحث</option>
-        </select>
-      </div>
-      
-      <div class="field" style="margin-bottom:14px;">
-        <label>الكود *</label>
-        <input id="slt_code" class="input" placeholder="مثال: CAI01">
-        <div class="subtle" style="margin-top:4px;">يمكنك ترك الحقل فارغاً للتوليد التلقائي</div>
-      </div>
-      
-      <div class="field" style="margin-bottom:14px;">
-        <label>الأب (في حال مراجع أو باحث)</label>
-        <select id="slt_parent" class="input">
-          <option value="">— بدون —</option>
-          ${(existingSlots||[]).map(s => `
-            <option value="${s.id}">
-              ${esc(s.code)} - ${slotRoleAr(s.role)}
-            </option>
-          `).join('')}
-        </select>
-      </div>
-      
+      <p class="sub">الكود 5 مجموعات، كل مجموعة رقمين: المحافظة، المنسق، المشرف، المراجع، الباحث.</p>
+      <div class="field" style="margin-bottom:14px;"><label for="slt_gov">المحافظة *</label>
+        <select id="slt_gov" class="input" onchange="slotAddPaint()"><option value="">— اختر —</option>${(govs||[]).map(g=>`<option value="${g.id}" ${preselectGovId===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></div>
+      <div class="field" style="margin-bottom:14px;"><label for="slt_role">الدور *</label>
+        <select id="slt_role" class="input" onchange="slotAddPaint()">${['researcher','reviewer','supervisor','coordinator'].map(r=>`<option value="${r}">${ST_R[r][0]} ${ST_R[r][1]}</option>`).join('')}</select></div>
+      <div class="field" id="slt_pw" style="margin-bottom:14px;"><label for="slt_parent">تحت مين *</label><select id="slt_parent" class="input" onchange="slotAddCode()"></select></div>
+      <div class="field" style="margin-bottom:14px;"><label for="slt_code">الكود *</label>
+        <input id="slt_code" class="input nums" inputmode="numeric" maxlength="10" dir="ltr"><div class="subtle" id="slt_hint" style="margin-top:4px;"></div></div>
       <div class="flex-end">
         <button class="btn btn-outline" onclick="closeModal('addSlotModal')">إلغاء</button>
-        <button class="btn btn-primary" onclick="submitAddStructureSlot(${jsa(projectId)})">
-          💾 إضافة
-        </button>
+        <button class="btn btn-primary" onclick="submitAddStructureSlot(${jsa(projectId)})">💾 إضافة</button>
       </div>
     </div>
   `;
-  showModal('addSlotModal', modalHtml);
+  showModal('addSlotModal', modalHtml); slotAddPaint();
+}
+const SLOT_LEN={coordinator:4,supervisor:6,reviewer:8,researcher:10};
+const slotG=()=>String(govCode(Number(document.getElementById('slt_gov').value))||'').padStart(2,'0');
+/* who can be above: a reviewer for a researcher; a supervisor, or the governorate itself, for a reviewer */
+function slotAddPaint(){
+  const g=Number(document.getElementById('slt_gov').value),r=document.getElementById('slt_role').value,W=document.getElementById('slt_pw'),P=document.getElementById('slt_parent'),L=state.slotAdd.filter(s=>Number(s.governorate_id)===g).sort((a,b)=>a.code<b.code?-1:1),
+    op=s=>`<option value="${esc(s.code)}">${esc(s.code)} — ${ST_R[s.role][1]}${s.individuals?.full_name?' — '+esc(s.individuals.full_name):''}</option>`;
+  let O=''; if(g&&r==='researcher') O=L.filter(s=>s.role==='reviewer').map(op).join('')||'<option value="">ضيف مراجع في المحافظة الأول</option>';
+  if(g&&r==='reviewer'){ const S=L.filter(s=>s.role==='supervisor'),f=[...new Set([slotG()+'0101',...L.filter(s=>s.role==='reviewer').map(s=>s.code.slice(0,6))])].filter(x=>!S.some(s=>s.code===x)).sort(); O=S.map(op).join('')+(S.length?'':f.map(x=>`<option value="${x}">${x} — من غير مشرف</option>`).join('')); }
+  W.style.display=['researcher','reviewer'].includes(r)?'':'none'; P.innerHTML=O; slotAddCode();
+}
+function slotAddCode(){
+  const g=Number(document.getElementById('slt_gov').value),r=document.getElementById('slt_role').value,C=document.getElementById('slt_code'),H=document.getElementById('slt_hint'),n=SLOT_LEN[r],pre=!g?'':r==='coordinator'?slotG():r==='supervisor'?slotG()+'01':document.getElementById('slt_parent').value;
+  if(!pre){ C.value=''; H.textContent=g?'':'اختار المحافظة والكود يتكتب لوحده.'; return; }
+  const used=new Set(state.slotAdd.filter(s=>s.role===r).map(s=>s.code)); let k=1; while(k<99&&used.has(pre+String(k).padStart(2,'0'))) k++;
+  C.value=pre+String(k).padStart(2,'0'); H.textContent=`كود ${ST_R[r][1]}: ${n} أرقام. ده أول رقم فاضي، وتقدر تغيّر آخر رقمين.`;
 }
 
 async function submitAddStructureSlot(projectId){
-  const govId = document.getElementById('slt_gov').value;
-  const role = document.getElementById('slt_role').value;
-  const codeInput = document.getElementById('slt_code').value.trim();
-  const parentId = document.getElementById('slt_parent').value || null;
-  
+  const govId=document.getElementById('slt_gov').value,role=document.getElementById('slt_role').value,code=document.getElementById('slt_code').value.trim().replace(/[٠-٩]/g,x=>'٠١٢٣٤٥٦٧٨٩'.indexOf(x));
   if(!govId) return showToast('اختر المحافظة', 'danger');
-
-  let code = codeInput;
-  if(!code){
-    let existing;
-    try {
-      if(c12024UseScopedStructureRead()) {
-        existing=(await c12024ReadStructure(projectId)).filter(s=>Number(s.governorate_id)===Number(govId));
-      }else{
-        const r=await sb.from('structure_slots')
-          .select('code').eq('project_id',projectId).eq('governorate_id',parseInt(govId));
-        if(r.error)throw r.error;
-        existing=r.data||[];
-      }
-    }catch(err){return showToast('تعذر احتساب كود جديد: '+err.message,'danger');}
-
-    const count = (existing || []).length + 1;
-    const gCode = govCode(parseInt(govId));
-    code = `${gCode}${String(count).padStart(2, '0')}`;
-  }
-  
+  const pre=['researcher','reviewer'].includes(role)?document.getElementById('slt_parent').value:slotG();
+  if(!pre) return showToast('ضيف مراجع في المحافظة الأول','danger');
+  if(!/^\d+$/.test(code)||code.length!==SLOT_LEN[role]||!code.startsWith(pre)) return showToast(`كود ${ST_R[role][1]} لازم يكون ${SLOT_LEN[role]} أرقام ويبدأ بـ ${pre}`,'danger');
+  if(state.slotAdd.some(s=>s.code===code)) return showToast('الكود '+code+' موجود في الهيكل','danger');
   try {
-    const { error } = await sb.from('structure_slots').insert({
-      project_id: projectId,
-      governorate_id: parseInt(govId),
-      role,
-      code,
-      parent_slot_id: parentId,
-      status: 'vacant'
-    });
-    
+    const { error } = await sb.from('structure_slots').insert({ project_id: projectId, governorate_id: parseInt(govId), role, code, status: 'vacant' });
     if(error) throw error;
-    
     closeModal('addSlotModal');
     c12024InvalidateStructure(projectId);
     showToast('✅ تمت إضافة الكود', 'success');
@@ -12171,7 +11920,7 @@ async function exportProjectRewardsV59(projectId,button){
 /* place of every slot code in the tree as the structure tab shows it */
 function stOrder(slots){
   const K=new Map(),m=new Map(),L=[...slots].sort(c1202SlotOrder); for(const s of L){ const p=s.parent_slot_id||''; if(!K.has(p)) K.set(p,[]); K.get(p).push(s); }
-  const go=s=>{ if(m.has(String(s.code))) return; m.set(String(s.code),m.size); (K.get(s.id)||[]).forEach(go); }; L.filter(s=>s.role==='supervisor').forEach(go); return m;
+  const go=s=>{ if(m.has(String(s.code))) return; m.set(String(s.code),m.size); (K.get(s.id)||[]).forEach(go); }; stRoots(L).sort(c1202SlotOrder).forEach(go); return m;
 }
 async function exportAssignmentRoster(projectId,button){
   if(!canExportAssignmentRoster()) return showToast('غير مصرح بتصدير بيانات المشتغلين','danger');
@@ -31361,7 +31110,7 @@ async function renderProjectExecutionV11Tab(proj){
           <h3 style="margin:0;">📈 أرصدة التنفيذ الميداني</h3>
           <div class="subtle">
             المستهدف مشتق تلقائيًا من الإسناد الفعلي للإطار ·
-            الترتيب: المحافظة ← المشرف ← المراجع ← الباحثون
+            الترتيب: ${exTree(executionRC1O.report).some(g=>g.lines.some(l=>l.k==='sup'))?'المحافظة ← المشرف ← المراجع ← الباحثون':'المحافظة ← المراجع ← الباحثون'}
           </div>
         </div>
 
@@ -31564,17 +31313,17 @@ function renderExecutionHierarchyRC1O(rows){
 }
 const EX_COLS=[['target_count','المستهدف'],['full_count','كامل'],['partial_count','جزئي'],['excluded_count','مستبعد'],['in_progress_count','جاري'],['not_started_count','لم يبدأ']];
 const EX_LV={sup:['👔','المشرف',10],rev:['👁️','المراجع',28],res:['🔎','باحث',50]};
-/* governorate > supervisor > reviewer > researcher, as flat lines. The report has no supervisor, so he comes from the project structure */
+/* governorate > supervisor (if the project has one) > reviewer > researcher, as flat lines. The supervisor comes from the project structure */
 function exTree(rows){
   const G=new Map(),S=executionRC1O.slots||new Map(),get=(m,k,f)=>{ if(!m.has(k)) m.set(k,f()); return m.get(k); };
   for(const r of [...(rows||[])].sort(c1202SlotOrder)){
     const g=get(G,String(r.governorate_id),()=>({code:r.governorate_code||'',name:r.governorate_name||'',rows:[],sup:new Map()}));
-    const sl=S.get(S.get(r.reviewer_slot_id)?.parent_slot_id),pre=String(r.reviewer_code||r.researcher_code||'').slice(0,4);
-    const s=get(g.sup,sl?.id||pre,()=>({code:sl?.code||pre,name:sl?(sl.individuals?.full_name||'شاغر'):'غير محدد',rows:[],rev:new Map()}));
+    const sl=S.get(S.get(r.reviewer_slot_id)?.parent_slot_id),pre=String(r.reviewer_code||r.researcher_code||'').slice(0,6);
+    const s=get(g.sup,sl?.id||pre,()=>({none:!sl||sl.role!=='supervisor',code:sl?.code||pre,name:sl?.individuals?.full_name||'شاغر',rows:[],rev:new Map()}));
     const v=get(s.rev,r.reviewer_slot_id||'-',()=>({code:r.reviewer_code||'',name:r.reviewer_name||'بدون مراجع مسكن',rows:[]}));
     g.rows.push(r); s.rows.push(r); v.rows.push(r);
   }
-  return [...G.values()].map(g=>({...g,lines:[...g.sup.values()].flatMap(s=>[{k:'sup',...s},...[...s.rev.values()].flatMap(v=>[{k:'rev',...v},...v.rows.map(r=>({k:'res',code:r.researcher_code||'',name:r.researcher_name||'—',rows:[r]}))])])}));
+  return [...G.values()].map(g=>({...g,lines:[...g.sup.values()].flatMap(s=>[...(s.none?[]:[{k:'sup',...s}]),...[...s.rev.values()].flatMap(v=>[{k:'rev',...v},...v.rows.map(r=>({k:'res',code:r.researcher_code||'',name:r.researcher_name||'—',rows:[r]}))])])}));
 }
 function exScope(){
   const p=state.activeProjectCache||{},g=executionRC1O.selectedGovernorateId;
@@ -31616,12 +31365,13 @@ function exReportPdf(){
 /* the structure tab as it looks on screen */
 function stPdf(){
   const x=state.structPrint; if(!x||x.id!==state.activeProjectId) return showToast('حدّث صفحة الهيكل الأول','danger');
-  const kids=(id,l)=>l.filter(s=>s.parent_slot_id===id),R={supervisor:['👔','مشرف'],reviewer:['📝','مراجع'],researcher:['🔍','باحث']},on=l=>l.filter(s=>s.individual_id).length;
+  const R=ST_R,on=l=>l.filter(s=>s.individual_id).length;
   const node=s=>`<div class="d ${s.role}"><i>${R[s.role][0]}</i><b class="n">${esc(s.code)}</b><u>${R[s.role][1]}</u><span>${s.individual_id?esc(s.individuals?.full_name||'—'):'— شاغر —'}</span>${s.individual_id?'<em>مسكَّن</em>':'<em class="v">شاغر</em>'}</div>`;
+  const tree=(s,l)=>{ const K=stKids(s,l),b=K.length?`${node(s)}<div class="c">${K.map(x=>tree(x,l)).join('')}</div>`:node(s); return s.role==='reviewer'?`<div class="k">${b}</div>`:b; };
   prOpen('الهيكل التنظيمي',[state.activeProjectCache?.name||'',`${x.slots.length} خانة · ${on(x.slots)} مسكّن · ${x.slots.length-on(x.slots)} شاغر`,prDate()],
     x.govs.map(g=>{ const l=x.slots.filter(s=>Number(s.governorate_id)===Number(g)); if(!l.length) return '';
-      return `<section><h2>🏛️ ${esc(govName(g))} <small class="n">(${esc(govCode(g))})</small><span>${on(l)} مسكّن · ${l.length-on(l)} شاغر · ${l.length} إجمالي</span></h2>${l.filter(s=>s.role==='supervisor').map(s=>`${node(s)}<div class="c">${kids(s.id,l).map(v=>`<div class="k">${node(v)}<div class="c">${kids(v.id,l).map(node).join('')}</div></div>`).join('')}</div>`).join('')}</section>`; }).join(''),
-    `section{border:1px solid #cdd8e3;border-radius:10px;padding:10px 12px;margin-bottom:12px}h2{font-size:15px;margin:0 0 8px;border-bottom:2px solid #123A63;padding-bottom:6px;break-after:avoid}h2 span{float:left;font-size:12px;color:#0B4482}.d{display:flex;align-items:center;gap:8px;border:1px solid #dbe4ec;border-right:4px solid #d5a34b;border-radius:7px;padding:4px 9px;margin-bottom:4px;break-inside:avoid;font-size:12px}.d.supervisor{border-right-color:#12529a;background:#eaf2fb;font-weight:700;break-after:avoid}.d.reviewer{border-right-color:#087f70;background:#eefaf7;break-after:avoid}.d i,.d u{font-style:normal;text-decoration:none}.d u{color:#40566b;min-width:36px}.d span{flex:1;font-weight:700}.d em{font-style:normal;font-size:11px;font-weight:700;color:#0a6b3d;background:#e2f6ea;border-radius:9px;padding:1px 9px}.d em.v{color:#8a4b00;background:#fff0d6}.c{margin-right:22px;border-right:1px dashed #b8c6d4;padding-right:10px}.k{break-inside:avoid}`);
+      return `<section><h2>🏛️ ${esc(govName(g))} <small class="n">(${esc(govCode(g))})</small><span>${on(l)} مسكّن · ${l.length-on(l)} شاغر · ${l.length} إجمالي</span></h2>${stRoots(l).map(s=>tree(s,l)).join('')}</section>`; }).join(''),
+    `section{border:1px solid #cdd8e3;border-radius:10px;padding:10px 12px;margin-bottom:12px}h2{font-size:15px;margin:0 0 8px;border-bottom:2px solid #123A63;padding-bottom:6px;break-after:avoid}h2 span{float:left;font-size:12px;color:#0B4482}.d{display:flex;align-items:center;gap:8px;border:1px solid #dbe4ec;border-right:4px solid #d5a34b;border-radius:7px;padding:4px 9px;margin-bottom:4px;break-inside:avoid;font-size:12px}.d.coordinator{border-right-color:#6b4fa0;background:#f3effa;break-after:avoid}.d.supervisor{border-right-color:#12529a;background:#eaf2fb;font-weight:700;break-after:avoid}.d.reviewer{border-right-color:#087f70;background:#eefaf7;break-after:avoid}.d i,.d u{font-style:normal;text-decoration:none}.d u{color:#40566b;min-width:36px}.d span{flex:1;font-weight:700}.d em{font-style:normal;font-size:11px;font-weight:700;color:#0a6b3d;background:#e2f6ea;border-radius:9px;padding:1px 9px}.d em.v{color:#8a4b00;background:#fff0d6}.c{margin-right:22px;border-right:1px dashed #b8c6d4;padding-right:10px}.k{break-inside:avoid}`);
 }
 
 /* V12: متابعة التنفيذ حسب السدس */
@@ -32101,7 +31851,7 @@ function mapExecutionImportRowRC1O(row){
     researcher_code:pick([
       'كود الباحث',
       'researcher_code'
-    ]),
+    ]).replace(/^(\d\d)(\d{6})$/,(m,a,b)=>a+'01'+b),
     execution_status:pick([
       'حالة التنفيذ',
       'execution_status'
