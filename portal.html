@@ -476,7 +476,7 @@ function badge(){
   if(!as.length)return `<div class="hero"><span class="t">مفيش بطاقة تعريفية دلوقتي</span><span style="font-size:13px;color:var(--muted)">البطاقة بتصدر لما تتسكّن في بحث.</span></div>`;
   const a=as.find(x=>x.id===S.proj)||as[0];S.proj=a.id;
   const me=S.data.me||{},b=a.badge,ini=String(me.full_name||'').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join(' ');
-  return `${as.length>1?`<div class="chips" style="margin:-30px 0 40px">${as.map(x=>`<button class="chip ${x.id===a.id?'on':''}" data-pick="${esc(x.id)}">${esc(x.project_name)}</button>`).join('')}</div>`:''}
+  return `${as.length>1?`<div class="chips" style="margin:-30px 0 40px">${as.map(x=>`<button class="chip ${x.id===a.id?'on':''}" data-pick="${esc(x.id)}">${esc(x.project_name)}${as.some(y=>y!==x&&y.project_name===x.project_name)?` — ${esc(ROLE[x.role]||x.role||'')} ${esc(x.slot_code||'')}`:''}</button>`).join('')}</div>`:''}
   <div class="idc"><div class="top"><div class="logo" style="margin:0 auto;width:48px;height:48px"><img src="${LOGO}" alt="" style="width:42px"></div>
     <div style="font-weight:700;margin-top:6px;font-size:14px">الجهاز المركزي للتعبئة العامة والإحصاء</div><small>CAPMAS</small></div>
     <div class="ph" id="bph">${esc(ini)}</div>
@@ -493,7 +493,7 @@ function badge(){
 }
 
 const FLD={full_name:'الاسم',phone:'الموبايل',phone2:'موبايل بديل',address:'العنوان',qualification:'المؤهل',college:'الكلية',specialization:'التخصص',grad_year:'سنة التخرج',national_id_expiry_date:'تاريخ انتهاء البطاقة',can_work_outside_residence:'يقدر يشتغل بعيد عن السكن',can_work_outside_governorate:'يقدر يشتغل خارج المحافظة',can_work_holidays:'يقدر يشتغل في الإجازات',fully_available:'متفرغ بالكامل'};
-const CT={internal:'موظف داخلي',external:'خارجي',outsourced:'استعانة'};
+const CT={internal:'موظف داخلي',external:'خارجي',outsourced:'استعانة',temp_labor:'عمالة مؤقتة',public_service:'خدمة عامة'};
 const EDIT_TXT=[['phone','tel','inputmode="numeric" maxlength="11" dir="ltr"'],['phone2','tel','inputmode="numeric" maxlength="11" dir="ltr"'],['address','text',''],['qualification','text',''],['college','text',''],['specialization','text',''],['grad_year','tel','inputmode="numeric" maxlength="4" dir="ltr"'],['national_id_expiry_date','date','dir="ltr"']];
 const EDIT_BOOL=['fully_available','can_work_holidays','can_work_outside_residence','can_work_outside_governorate'];
 function meView(){
