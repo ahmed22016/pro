@@ -2528,7 +2528,7 @@ function v1GotoNoticeRecord(){
  }
  if(last?.entity_type==='individual' && last.entity_id){openWorker(last.entity_id);return;}
  if(last?.entity_type==='assignment' && n.project_id){
-   state.v1NoticeFocusAssignment=last.entity_id||null;
+   state.v1NoticeFocusAssignment=last.entity_id||null; state.pjGov=null;
    openProject(n.project_id,'assignments');
    if(state.v1NoticeFocusAssignment){
      const wanted=state.v1NoticeFocusAssignment;
@@ -3704,16 +3704,34 @@ async function issueAndPrintWorkerBadge(assignmentId){
   }
 }
 
-function workerVisibleGovs(){
-  if(['admin','followup'].includes(profile?.role)) return govList;
-  const ids = myGovIds();
-  return govList.filter(g => ids.includes(g.id));
-}
+/* V68: a project manager reads all workers and has no governorates on his account,
+   so his lists carry every governorate. Lists are ordered by the governorate code. */
+function workerVisibleGovs(){ return visibleGovs(); }
 
 function visibleGovs(){
-  if(profile?.role === 'admin' || profile?.role === 'followup') return govList;
-  const ids = myGovIds();
-  return govList.filter(g => ids.includes(g.id));
+  const ids = myGovIds(), all = ['admin','followup','project_manager'].includes(profile?.role);
+  return govList.filter(g => all || ids.includes(g.id)).sort((a,b)=>c1202GovOrder(a.id,b.id));
+}
+/* V68: one governorate filter shared by the structure and seating tabs of the open project */
+function pjGovPick(ids){
+  const f=state.pjGov, g=f&&f.pid===state.activeProjectId?String(f.g):'';
+  return ids.some(x=>String(x)===g)?g:'';
+}
+function pjGovSelect(ids){
+  const L=[...new Set(ids.map(Number).filter(Boolean))].sort(c1202GovOrder), cur=pjGovPick(L);
+  return `<select id="pjGovSel" class="filter-select" style="margin:0;width:auto;min-width:190px;" aria-label="فلتر المحافظة" onchange="pjGovSet(this.value)">
+    <option value="">كل المحافظات (${L.length})</option>
+    ${L.map(id=>`<option value="${id}" ${String(id)===cur?'selected':''}>${esc(govCode(id))} — ${esc(govName(id))}</option>`).join('')}</select>`;
+}
+function pjGovSet(v){ state.pjGov={pid:state.activeProjectId,g:v}; pjGovApply(); }
+function pjGovApply(){
+  const v=document.getElementById('pjGovSel')?.value||'', t=document.getElementById('pjGovTotals');
+  let n=0,filled=0;
+  document.querySelectorAll('#projectBody [data-pjg]').forEach(e=>{
+    const on=!v||e.dataset.pjg===v; e.style.display=on?'':'none';
+    if(on){ n+=Number(e.dataset.n||0); filled+=Number(e.dataset.f||0); }
+  });
+  if(t) t.textContent=t.dataset.kind==='slots'?`${n} خانة · ${filled} مسكّن · ${n-filled} شاغر`:`${n} تسكين نشط`;
 }
 
 function govName(id){
@@ -4141,17 +4159,19 @@ async function renderProjectAssignmentsTab(proj){
       )).sort((a,b)=>c1202GovOrder(a.governorate_id??govList.find(g=>g.name===a.governorate_name)?.id,
        b.governorate_id??govList.find(g=>g.name===b.governorate_name)?.id)||c1202CodeOrder.compare(String(a.slot_code||''),String(b.slot_code||'')));
 
+    const seatGov=a=>Number(a.governorate_id??govList.find(g=>g.name===a.governorate_name)?.id)||0;
     body.innerHTML = `
       <div class="card">
         <div class="flex-between" style="margin-bottom:14px;">
           <div>
-            <h3 style="margin:0;">🔗 التسكينات — ${all.length} تسكين نشط</h3>
+            <h3 style="margin:0;">🔗 التسكينات — <span id="pjGovTotals" data-kind="seats"></span></h3>
             <div class="subtle" style="margin-top:4px;">
               المسار: المشروع ← التسكينات
             </div>
           </div>
 
-          <div style="display:flex;gap:7px;flex-wrap:wrap;">
+          <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+            ${all.length?pjGovSelect(all.map(seatGov)):''}
             ${assignmentExportButton(proj.id)}
             <button class="btn btn-outline btn-sm"
                     onclick="returnToProjectRC1K('overview')">
@@ -4189,8 +4209,8 @@ async function renderProjectAssignmentsTab(proj){
               </thead>
               <tbody>
                 ${all.map(a => `
-                  <tr data-v1-notice-assignment-id="${esc(a.assignment_id||'')}">
-                    <td class="subtle">${esc(a.governorate_name || '—')}</td>
+                  <tr data-v1-notice-assignment-id="${esc(a.assignment_id||'')}" data-pjg="${seatGov(a)}" data-n="1">
+                    <td class="subtle"><span class="nums">${esc(seatGov(a)?govCode(seatGov(a)):'')}</span> ${esc(a.governorate_name || '—')}</td>
                     <td class="nums"><strong>${esc(a.slot_code)}</strong></td>
                     <td>${slotRoleAr(a.role)}</td>
                     <td><strong>${esc(a.individual_name)}</strong></td>
@@ -4221,6 +4241,7 @@ async function renderProjectAssignmentsTab(proj){
         `}
       </div>
     `;
+    pjGovApply();
   } catch(err) {
     showError('projectBody', err.message);
   }
@@ -5710,7 +5731,7 @@ async function renderWorkers(){
       fetchAllPagedV11((o)=>visibleWorkerQuery(sb.from('v_workers_registry').select('*',o)).order('created_at',{ascending:false}).order('id')),
       projectQueryC15(sb.from('projects').select('id, name')).order('name'),
       fetchAllPagedV11(o => sb.from('assignments')
-        .select('id,individual_id,project_id,status,start_date,end_date,projects!inner(status,start_date,end_date)',o)
+        .select('id,individual_id,project_id,status,start_date,end_date,projects!inner(status,start_date,end_date),structure_slots!slot_id(code)',o)
         .eq('status','active').eq('projects.status','active').order('id')),
       jobFetchFields().then(map=>({map}),err=>({err}))
     ]);
@@ -5826,7 +5847,7 @@ async function renderWorkers(){
             <option value="all">كل المحافظات</option>
             ${workerVisibleGovs().map(g => `
               <option value="${g.id}" ${state.workerGovFilter==String(g.id)?'selected':''}>
-                ${esc(g.name)}
+                ${esc(g.code)} — ${esc(g.name)}
               </option>
             `).join('')}
           </select></label>
@@ -5888,7 +5909,12 @@ function renderWorkersResultsArea(){
     filtered = filtered.filter(w => w.governorate_id === parseInt(state.workerGovFilter));
   }
   if(state.workerProjectFilter !== 'all'){
-    filtered = filtered.filter(w => w.current_project_id === state.workerProjectFilter);
+    /* V68: a worker seated in two projects shows under both, with the seat of the chosen one */
+    const pid = state.workerProjectFilter, pname = _workersProjectsCache.find(p=>p.id===pid)?.name, seats = new Map();
+    for(const a of (_workerAssignmentsToday||[])) if(a.project_id===pid) seats.set(a.individual_id,[...(seats.get(a.individual_id)||[]),a.structure_slots?.code].filter(Boolean));
+    filtered = filtered.filter(w => w.current_project_id === pid || seats.has(w.id))
+      .map(w => seats.has(w.id) ? {...w, current_project_id:pid, current_project_name:pname||w.current_project_name,
+        slot_code:seats.get(w.id).join(' / ')||(w.current_project_id===pid?w.slot_code:'')} : w);
   }
   if(state.workerTypeFilter !== 'all'){
     filtered = filtered.filter(w => state.workerTypeFilter==='retired' ? isRetired(w) : w.contract_type === state.workerTypeFilter && !isRetired(w));
@@ -10487,8 +10513,9 @@ async function renderProjectStructureTab(proj, govIds){
       ${blockedSeatedBannerV19(blockedRowsV19)}
       <div class="card">
         <div class="flex-between" style="margin-bottom:14px;">
-          <h3 style="margin:0;">🧩 الهيكل التنظيمي — ${(slots||[]).length} خانة · ${(slots||[]).filter(x=>x.individual_id).length} مسكّن · ${(slots||[]).filter(x=>!x.individual_id).length} شاغر</h3>
-          <div style="display:flex;gap:8px;">
+          <h3 style="margin:0;">🧩 الهيكل التنظيمي — <span id="pjGovTotals" data-kind="slots"></span></h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            ${pjGovSelect(govIds)}
             <button class="btn btn-primary btn-sm" onclick="stPdf()">🖨️ الهيكل PDF</button>
             ${assignmentExportButton(proj.id)}
             ${canEdit ? `
@@ -10509,7 +10536,7 @@ async function renderProjectStructureTab(proj, govIds){
         const pct = totalSlots > 0 ? Math.round(filledSlots / totalSlots * 100) : 0;
         
         return `
-          <div class="card">
+          <div class="card" data-pjg="${gid}" data-n="${totalSlots}" data-f="${filledSlots}">
             <div class="flex-between" style="margin-bottom:14px;">
               <h3 style="margin:0;">
                 🏛️ ${esc(govName(gid))} 
@@ -10538,6 +10565,7 @@ async function renderProjectStructureTab(proj, govIds){
         `;
       }).join('')}
     `;
+    pjGovApply();
   } catch(err) {
     showError('projectBody', err.message);
   }
@@ -31475,7 +31503,9 @@ function exReportPdf(){
 }
 /* the structure tab as it looks on screen */
 function stPdf(){
-  const x=state.structPrint; if(!x||x.id!==state.activeProjectId) return showToast('حدّث صفحة الهيكل الأول','danger');
+  let x=state.structPrint; if(!x||x.id!==state.activeProjectId) return showToast('حدّث صفحة الهيكل الأول','danger');
+  const pg=document.getElementById('pjGovSel')?.value;   // V68: print what the governorate filter shows
+  if(pg) x={...x,slots:x.slots.filter(s=>String(s.governorate_id)===pg),govs:[Number(pg)]};
   const R=ST_R,on=l=>l.filter(s=>s.individual_id).length;
   const node=s=>`<div class="d ${s.role}"><i>${R[s.role][0]}</i><b class="n">${esc(s.code)}</b><u>${R[s.role][1]}</u><span>${s.individual_id?esc(s.individuals?.full_name||'—'):'— شاغر —'}</span>${s.individual_id?'<em>مسكَّن</em>':'<em class="v">شاغر</em>'}</div>`;
   const tree=(s,l)=>{ const K=stKids(s,l),b=K.length?`${node(s)}<div class="c">${K.map(x=>tree(x,l)).join('')}</div>`:node(s); return s.role==='reviewer'?`<div class="k">${b}</div>`:b; };
