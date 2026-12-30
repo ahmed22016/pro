@@ -5244,6 +5244,7 @@ async function route(){
   };
   
   document.getElementById('pageTitle').textContent = titles[state.tab] || 'لوحة المتابعة';
+  setBreadcrumb([{label:titles[state.tab] || 'لوحة المتابعة'}]);
   renderHeaderNavigationRC1K();
 
   const needsProject = [
@@ -24889,15 +24890,22 @@ function finSettlementCompute(d){
     z.forms.full+=counts.full; z.forms.partial+=counts.partial; z.forms.excluded+=counts.excluded;
   }
 
+  const roleOfV66=new Map();
+  for(const a of d.assignments){
+    const r=String(slotMap.get(String(a.slot_id||''))?.role||''), k=String(a.individual_id);
+    if(r && (!roleOfV66.has(k) || FIN_FIELD_ROLES.includes(r))) roleOfV66.set(k,r);
+  }
   for(const l of d.lines){
     const b=d.batchMap.get(String(l.batch_id));
     if(!b || !l.individual_id) continue;
     if(['cancelled','not_applicable'].includes(sheetStatus.get(String(l.sheet_id||'')))) continue;
+    /* V66: an administrative reward has no production to be offset against. */
+    if(finLineIsAdmin(l,roleOfV66.get(String(l.individual_id)))) continue;
     const base=finLineBase(l);
     if(b.batch_type==='advance'){
       const z=P(l.individual_id); z.advances+=base;
       z.name=z.name||l.full_name_snapshot; z.contract=z.contract||l.contract_type_snapshot;
-    }else if(FIN_SET_PRIOR_TYPES.includes(b.batch_type) && l.line_kind!=='admin'){
+    }else if(FIN_SET_PRIOR_TYPES.includes(b.batch_type)){
       const z=P(l.individual_id); z.prior+=base;
       z.name=z.name||l.full_name_snapshot; z.contract=z.contract||l.contract_type_snapshot;
     }
@@ -25016,7 +25024,7 @@ function finSettlementRender(proj){
         <div class="subtle">
           صافي التسوية = الإنتاج الفعلي − الدفعات تحت الحساب (أيًا كانت حالتها عدا المسودة والملغاة)
           − مدفوعات الميدان السابقة + الإثابات − الجزاءات الموثقة. التدريب خارج التسوية،
-          والانتقالات تُضاف فوق صافي التسوية.
+          والانتقالات تُضاف فوق صافي التسوية. مكافآت الإداريين لا تدخل في التسوية لأنهم لا يُحتسبون بالإنتاج.
           ${cyc?`<br><strong>الدورة ${esc(finCycleCode(cyc))}:</strong> يُخصم من المستحق أيضًا «مديونية مرحّلة» من الدورات السابقة إن وُجدت.`:''}
         </div>
       </div>
