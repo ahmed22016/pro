@@ -2841,6 +2841,20 @@ function nidExpLine(w){
   const x=nidExp(w),[l,c]=NIDX[x.k],D=`<bdi dir="ltr">${esc(String(x.e||'').split('-').reverse().join('/'))}</bdi>`;
   return `<span style="color:${c};font-size:12px;white-space:nowrap${x.k==='ok'||x.k==='none'?'':';font-weight:700'}">${x.k==='none'?'البطاقة: التاريخ غير مسجل':x.k==='bad'?`⚠ تاريخ البطاقة غلط: ${D}`:x.k==='expired'?`⛔ البطاقة انتهت ${D}`:x.k==='soon'?`⏰ البطاقة تنتهي ${x.n===0?'النهارده':D}`:`البطاقة حتى ${D}`}</span>`;
 }
+/* V67: records that still need work - a missing basic field, or a review note left by the general supervisor. */
+function wGaps(w){ const g=[]; if(!w) return g;
+  if(!w.national_id) g.push('الرقم القومي'); if(!w.phone) g.push('الموبايل');
+  if(w.contract_type==='internal'&&!(w.job_group&&w.job_level&&w.admin_position)) g.push('الدرجة الوظيفية');
+  return g; }
+const wGapText=w=>[wGaps(w).length?'ناقص: '+wGaps(w).join('، '):'',w?.data_issue||''].filter(Boolean).join(' — ');
+const wGapHit=(w,f)=>f==='nid'?!w.national_id:f==='phone'?!w.phone:f==='job'?wGaps(w).includes('الدرجة الوظيفية'):f==='note'?!!w.data_issue:!!wGapText(w);
+function setWorkerGap(v){ state.workerGapFilter=v; state.workerPage=1; renderWorkersResultsArea(); }
+async function clearDataIssue(id){
+  if(profile?.role!=='admin') return showToast('متاح للمشرف العام فقط','danger');
+  if(!confirm('تأكيد إن الملاحظة اتراجعت وبيانات المشتغل سليمة؟')) return;
+  const {error}=await sb.from('individuals').update({data_issue:null}).eq('id',id);
+  if(error) return showToast(error.message,'danger'); showToast('✅ تم','success'); route();
+}
 const isRetired=w=>(nidInfo(w?.national_id)?.age??0)>=60;
 const workerTypeAr=w=>isRetired(w)?'بالمعاش':contractAr(w.contract_type);
 const workerTypeBadge=w=>isRetired(w)?'<span class="badge badge-danger">بالمعاش</span>':contractBadge(w.contract_type);
@@ -2925,7 +2939,7 @@ function jobPositionAr(w){
   return w.admin_position==='other'?(esc(w.admin_position_other||'أخرى')):esc(JOB_POSITIONS[w.admin_position]||w.admin_position);
 }
 async function jobFetchFields(ids){
-  const cols='id,contract_type,job_group,job_level,admin_position,admin_position_other,field_eligible_override,field_override_reason';
+  const cols='id,data_issue,contract_type,job_group,job_level,admin_position,admin_position_other,field_eligible_override,field_override_reason';
   if(Array.isArray(ids)){
     if(!ids.length) return new Map();
     const out=new Map();
@@ -5746,7 +5760,7 @@ async function renderWorkers(){
       const jf = jobResV29.map;
       for(const w of _workersAllCache){
         const x = jf.get(String(w.id));
-        if(x) Object.assign(w, {job_group:x.job_group, job_level:x.job_level, admin_position:x.admin_position,
+        if(x) Object.assign(w, {data_issue:x.data_issue, job_group:x.job_group, job_level:x.job_level, admin_position:x.admin_position,
           admin_position_other:x.admin_position_other, field_eligible_override:x.field_eligible_override,
           field_override_reason:x.field_override_reason});
       }
@@ -5834,6 +5848,7 @@ async function renderWorkers(){
           #content .wf-g label{display:block;min-width:0;margin:0} #content .wf-g label>span{display:block;font-size:12px;font-weight:700;color:#31516f;margin-bottom:4px}
           #content .wf-g select{margin:0;width:100%;min-width:0;height:40px;font-size:13.5px;padding:0 10px}
           #content .wf-g select.on{border-color:#0b559d;background:#eaf3fc;font-weight:700}
+          #content tr.wgap>td{background:#FFF4CC!important} #content .wgap-t{font-size:12px;font-weight:600;color:#7A4B00;margin-top:3px;max-width:340px;white-space:normal;line-height:1.6}
           #content .wx{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:#FFF6E8;border:1px solid #EBC27A;border-radius:10px;padding:11px 15px;margin-bottom:16px}
         </style>
         <div class="wf">
@@ -5873,6 +5888,7 @@ async function renderWorkers(){
             <option value="blocked" ${state.workerFieldFilter==='blocked'?'selected':''}>⛔ غير متاح للعمل الميداني</option>
             <option value="nograde" ${state.workerFieldFilter==='nograde'?'selected':''}>داخلي بدون درجة مسجلة</option>
           </select></label>
+          <label><span>اكتمال البيانات</span><select class="filter-select" id="wfGap" onchange="setWorkerGap(this.value)">${[['all','الكل'],['any','محتاجة استكمال أو مراجعة'],['nid','ناقص الرقم القومي'],['phone','ناقص الموبايل'],['job','ناقص الدرجة الوظيفية'],['note','عليها ملاحظة مراجعة']].map(([k,l])=>`<option value="${k}" ${(state.workerGapFilter||'all')===k?'selected':''}>${l}${k==='all'?'':` (${fmtNum(all.filter(w=>w.status!=='archived'&&wGapHit(w,k)).length)})`}</option>`).join('')}</select></label>
           <button type="button" class="btn btn-outline" id="wfReset" style="height:42px;align-self:end;margin:0" onclick="wfReset()">مسح الفلاتر</button>
           </div>
         </div>
@@ -5929,6 +5945,8 @@ function renderWorkersResultsArea(){
     const ws=wfNorm(state.workerSearch).split(' ');   // every written word must match, in any order
     filtered = filtered.filter(w => { const h=wfNorm(`${w.full_name||''} ${w.national_id||''} ${w.phone||''} ${w.username||''}`); return ws.every(x=>h.includes(x)); });
   }
+  const gf=state.workerGapFilter||'all';
+  if(gf!=='all') filtered=filtered.filter(w=>w.status!=='archived'&&wGapHit(w,gf));
   const nf=state.workerNidFilter||'all';
   if(nf!=='all') filtered=filtered.filter(w=>{ const k=nidExp(w).k; return nf==='due'?k==='expired'||k==='soon':k===nf; });
   if(['due','soon','expired'].includes(nf)) filtered=[...filtered].sort((a,b)=>String(a.national_id_expiry_date).localeCompare(String(b.national_id_expiry_date)));
@@ -5970,13 +5988,13 @@ function renderWorkersResultsArea(){
           </thead>
           <tbody>
             ${pageItems.map(w => `
-              <tr style="cursor:pointer;" onclick="openWorker(${jsa(w.id)})">
+              <tr class="${wGapText(w)?'wgap':''}" style="cursor:pointer;" onclick="openWorker(${jsa(w.id)})">
                 <td>
-                  <strong>${esc(w.full_name)}</strong>
+                  <strong>${esc(w.full_name)}</strong>${wGapText(w)?`<div class="wgap-t">⚠️ ${esc(wGapText(w))}</div>`:''}
                   ${w.username ? `<br><span class="subtle nums">(${esc(w.username)})</span>` : ''}
                   ${jobFieldBadge(w) ? `<br>${jobFieldBadge(w)}` : ''}
                 </td>
-                <td class="nums subtle">${esc(w.national_id)}${nidInfo(w.national_id)?`<br><span class="subtle">${fmtNum(nidInfo(w.national_id).age)} سنة</span>`:''}<br>${nidExpLine(w)}</td>
+                <td class="nums subtle">${esc(w.national_id||'—')}${nidInfo(w.national_id)?`<br><span class="subtle">${fmtNum(nidInfo(w.national_id).age)} سنة</span>`:''}<br>${nidExpLine(w)}</td>
                 <td class="subtle">${esc(w.governorate_name || '—')}</td>
                 <td>${workerTypeBadge(w)}</td>
                 <td onclick="event.stopPropagation()">
@@ -6026,7 +6044,7 @@ const wfNorm=s=>String(s??'').toLowerCase().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥�
 function setWorkerNid(v){ state.workerNidFilter=v; state.workerPage=1; const e=document.getElementById('wfNid'); if(e) e.value=v; renderWorkersResultsArea(); }
 function wfPaint(){ const x=document.getElementById('wfX'); if(x) x.hidden=!state.workerSearch; let on=!!state.workerSearch; document.querySelectorAll('.wf-g select').forEach(s=>{ const k=s.value!=='all'; s.classList.toggle('on',k); on=on||k; }); const b=document.getElementById('wfReset'); if(b) b.disabled=!on; }
 function wfClear(){ const e=document.getElementById('workerSearchInput'); e.value=''; state.workerSearch=''; state.workerPage=1; renderWorkersResultsArea(); e.focus(); }
-function wfReset(){ clearTimeout(window._wst); Object.assign(state,{workerFilter:'all',workerNidFilter:'all',workerGovFilter:'all',workerProjectFilter:'all',workerTypeFilter:'all',workerFieldFilter:'all',workerSearch:'',workerPage:1}); document.querySelectorAll('.wf-g select').forEach(s=>s.value='all'); const e=document.getElementById('workerSearchInput'); if(e) e.value=''; renderWorkersResultsArea(); }
+function wfReset(){ clearTimeout(window._wst); Object.assign(state,{workerFilter:'all',workerNidFilter:'all',workerGapFilter:'all',workerGovFilter:'all',workerProjectFilter:'all',workerTypeFilter:'all',workerFieldFilter:'all',workerSearch:'',workerPage:1}); document.querySelectorAll('.wf-g select').forEach(s=>s.value='all'); const e=document.getElementById('workerSearchInput'); if(e) e.value=''; renderWorkersResultsArea(); }
 function wfNidDue(){ wfReset(); setWorkerFilter('active'); setWorkerNid('due'); document.querySelector('.wf')?.scrollIntoView({behavior:'smooth',block:'start'}); }
 function setWorkerSearch(s){
   state.workerSearch = s;
@@ -6282,11 +6300,12 @@ async function renderWorkerDetail(){
         </div>
       ` : ''}
       
+      ${wGapText(w)?`<div class="notice-box" id="wGapBox" role="status" style="background:#FFF4CC;border:1px solid #E3C04B;color:#5F3B00;padding:12px 16px;border-radius:10px;margin-bottom:16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;"><div>⚠️ <strong>بيانات محتاجة استكمال أو مراجعة:</strong> ${esc(wGapText(w))}</div>${profile.role==='admin'?`<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="openEditWorkerRequest(${jsa(w.id)})">✏️ تعديل البيانات</button>${w.data_issue?`<button class="btn btn-outline btn-sm" onclick="clearDataIssue(${jsa(w.id)})">✔ الملاحظة اتراجعت</button>`:''}</div>`:''}</div>`:''}
       <div class="grid cols-2">
         <div class="card">
           <h3>📋 البيانات الأساسية</h3>
           <table style="font-size:13px;">
-            <tr><td class="subtle">الرقم القومي</td><td class="nums">${esc(w.national_id)}</td></tr>
+            <tr><td class="subtle">الرقم القومي</td><td class="nums">${esc(w.national_id||'—')}</td></tr>
             <tr><td class="subtle">تاريخ الميلاد</td><td class="nums">${nidInfo(w.national_id)?fmtDate(nidInfo(w.national_id).birth):'—'}</td></tr>
             <tr><td class="subtle">السن</td><td>${nidInfo(w.national_id)?`${fmtNum(nidInfo(w.national_id).age)} سنة`:'—'}</td></tr>
             <tr><td class="subtle">انتهاء البطاقة</td><td>${nidExpLine(w)}</td></tr>
@@ -11836,6 +11855,7 @@ function workerFullExcelV39(n,w,media,seats){
   out['المشروعات الحالية']=full||seats.length?seats.map(a=>a.projects?.name||'').join(' + ')+(full?'':' + مشروعات خارج صلاحيتك'):(w.current_project_name||'مشروعات خارج صلاحيتك');
   out['أكواد التسكين']=seats.length?seats.map(a=>a.structure_slots?.code||'').join(' + '):(w.slot_code||'');
   out['الأدوار']=seats.length?seats.map(a=>slotRoleAr(a.role)).join(' + '):(w.project_role?slotRoleAr(w.project_role):'');
+  out['بيانات محتاجة استكمال']=wGapText(w);
   out['الصورة الشخصية']=has('profile_photo');
   out['البطاقة (وجه)']=has('national_id_front');
   out['البطاقة (ظهر)']=has('national_id_back');
