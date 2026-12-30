@@ -4613,6 +4613,7 @@ async function doLogout(){
   await sb.auth.signOut();
   session = null;
   profile = null;
+  history.replaceState(null,'',location.pathname+location.search);
   location.reload();
 }
 
@@ -4760,6 +4761,7 @@ async function loadProfile(){
   }
   
   profile = data;
+  if(location.hash.startsWith('#/')) nvRead(true);
   if(profile.role==='evaluator') state.tab='evaluation';   // V33: this role has one page
 
   if(state.tab==='dashboard'){
@@ -4994,6 +4996,7 @@ function renderHeaderNavigationRC1K(){
   if(!el) return;
 
   const buttons=[];
+  if(NV.n>0&&(navigator.standalone===true||matchMedia('(display-mode: standalone)').matches)) buttons.push('<button class="btn btn-outline btn-sm" onclick="history.back()">→ رجوع</button>');
   if(state.tab!=='project-create') buttons.push('<button class="btn btn-outline btn-sm" id="refreshPageV28" title="تحديث بيانات الصفحة" onclick="refreshPageV28(this)">🔄 تحديث</button>');
 
   if(state.tab==='project-detail'){
@@ -5166,6 +5169,39 @@ function openWorker(workerId){
   route();
 }
 
+/* V64: every page has its own address, so F5, back/forward and a second browser tab work.
+   The address holds the page name and an internal id only; what a user may see is still decided by the page and the server. */
+const NV={n:0,title:document.title};
+const NV_PICK=['assignments','units','performance','training','payments','seating-requests'],NV_ADMIN=['admin','admin-users','admin-targets','admin-perms'],
+  NV_PLAIN=['dashboard','governorates','projects','project-create','workers','worker-reports','requests','audit','coordinator','workforce-plan','rates','exceptions','conflicts','general-disbursement','evaluation'];
+function nvPath(){
+  const s=state,t=s.tab;
+  if(t==='project-detail') return s.activeProjectId?`#/project/${s.activeProjectId}/${s.projectTab||'overview'}`:'#/projects';
+  if(t==='worker-detail') return s.activeWorkerId?`#/worker/${s.activeWorkerId}`:'#/workers';
+  if(t==='governorate-detail') return s.activeGovId?`#/governorate/${s.activeGovId}`:'#/governorates';
+  return `#/${t}`+(NV_PICK.includes(t)&&s.activeProjectId?'/'+s.activeProjectId:'');
+}
+function nvPush(){ const h=nvPath(),now=location.hash.split('?')[0]; if(h===now) return; if(now.startsWith('#/')){ history.pushState({n:++NV.n},'',h); }else history.replaceState({n:NV.n},'',h); }
+/* after the page is drawn: the cycle (chosen while loading) and the browser tab name. No new step for the back button */
+function nvDone(){
+  let h=nvPath(); if(state.tab==='project-detail'&&state.activeCycleId) h+='?c='+state.activeCycleId;
+  if(h!==location.hash) history.replaceState({n:NV.n},'',h);
+  const p=document.getElementById('pageTitle')?.textContent||'';
+  document.title=(state.tab==='project-detail'&&state.activeProjectCache?.name?`${projectTabLabelRC1K(state.projectTab)} — ${state.activeProjectCache.name}`:p||NV.title);
+}
+/* address -> state. Unknown or damaged addresses open the dashboard */
+function nvRead(first){
+  const m=/^#\/([a-z-]+)(?:\/([0-9a-f-]+))?(?:\/([a-z]+))?(?:\?c=([0-9a-f-]{36}))?$/.exec(location.hash),U=/^[0-9a-f]{8}-[0-9a-f-]{27}$/,k=m?.[1],id=m?.[2]; let to='dashboard';
+  if(k==='project'&&U.test(id||'')){ to='project-detail'; if(state.activeProjectId!==id){ state.activeProjectId=id; state.activeProjectCache=null; } state.projectTab=projectTabLabelRC1K(m[3])==='المشروع'?'overview':m[3]; if(m[4]) state.activeCycleId=m[4]; }
+  else if(k==='worker'&&U.test(id||'')){ to='worker-detail'; if(state.activeWorkerId!==id){ state.activeWorkerId=id; state.activeWorkerCache=null; } }
+  else if(k==='governorate'&&/^\d{1,3}$/.test(id||'')){ to='governorate-detail'; state.activeGovId=Number(id); }
+  else if(NV_PICK.includes(k)){ to=k; if(U.test(id||'')&&state.activeProjectId!==id){ state.activeProjectId=id; state.activeProjectCache=null; } }
+  else if(NV_ADMIN.includes(k)) to=profile?.role==='admin'?k:'dashboard';
+  else if(NV_PLAIN.includes(k)) to=k==='project-create'&&first?'projects':k;
+  if(to==='projects'&&k!=='project'){ state.activeProjectId=null; state.activeProjectCache=null; }
+  state.tab=to;
+}
+window.addEventListener('popstate',e=>{ if(!profile||!document.getElementById('content')) return; NV.n=e.state?.n||0; closeAllModals(); nvRead(); route(); });
 async function route(){
   state.c12023NavEpoch=(state.c12023NavEpoch||0)+1;
   if(profile?.role==='evaluator') state.tab='evaluation';
@@ -5173,6 +5209,7 @@ async function route(){
     const uid=profile.id; evLoadHome().then(()=>{ if(profile?.id===uid) renderNav(); }).catch(()=>{ if(profile?.id===uid) EV.for=uid; });
   }
   if(typeof gdLoadAccessV1==='function' && profile?.id && window.gdAccessV1For!==profile.id){ try{ await gdLoadAccessV1(); }catch(e){} }
+  nvPush();
   renderNav();
   
   const titles = {
@@ -5276,7 +5313,7 @@ async function route(){
     'evaluation': renderEvaluationV33
   };
 
-  const fn = routes[state.tab] || renderDashboard;
+  const fn = routes[state.tab] || renderDashboard, epoch=state.c12023NavEpoch;
   
   try {
     await fn();
@@ -5284,6 +5321,7 @@ async function route(){
     console.error('Route error:', err);
     showError('content', err.message || 'خطأ في تحميل الشاشة');
   }
+  if(profile && epoch===state.c12023NavEpoch) nvDone();
 }
 
 async function populateProjectPicker(){
@@ -10203,6 +10241,7 @@ async function renderProjectDetail(){
     state.currentProjectCanManage=canManage===true;
     state.currentProjectCanOperate=canOperate===true;
     state.projectCycles=cycles||[];
+    { const x=state.projectTab; if((x==='finance'&&!c1202CanFinance())||(x==='log'&&!c1202CanProjectLog())||(x==='quality'&&c1202Restricted())||(x==='cycles'&&c1202Restricted()&&pmFx('p_cycle',pmPj())!=='allow')){ state.projectTab='overview'; history.replaceState({n:NV.n},'',nvPath()); return route(); } }
 
     if(proj.project_mode==='recurring'){
       if(!state.projectCycles.some(x=>x.id===state.activeCycleId)){
@@ -11024,7 +11063,7 @@ async function rejectEditReq(reqId){
 let _auditAllCache = [];
 
 async function renderAudit(){
-  if(!pmAdm('a_log')) return showToast('متاح للمشرف العام فقط', 'danger');
+  if(!pmAdm('a_log')) return showError('content','متاح للمشرف العام فقط');
 
   setBreadcrumb([{label:'سجل الإجراءات'}]);
   const c = document.getElementById('content');
@@ -33039,6 +33078,13 @@ boot();
   }
   function dismissed(){try{return localStorage.getItem('statInstallDismissed')==='1';}catch(e){return false;}}
   function removeBtn(){var b=document.getElementById('statInstallBtn');if(b)b.remove();}
+  function isIOS(){return /iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);}
+  function iosSteps(){
+    var o=document.createElement('div');o.id='statIosSteps';o.setAttribute('role','dialog');o.setAttribute('aria-label','تثبيت التطبيق على الآيفون');
+    o.style.cssText='position:fixed;inset:0;z-index:10000;background:rgba(10,20,35,.55);display:flex;align-items:flex-end;justify-content:center';
+    o.innerHTML='<div style="background:#fff;color:#14263a;width:100%;max-width:480px;border-radius:18px 18px 0 0;padding:22px 20px 28px;font-size:16px;line-height:1.9"><h3 style="margin:0 0 8px;font-size:19px">تثبيت التطبيق على الآيفون</h3><ol style="margin:0;padding-right:22px"><li>افتح المنصة من متصفح <b>Safari</b>.</li><li>دوس على زر المشاركة <span aria-hidden="true" style="display:inline-block;border:2px solid #0D55A3;color:#0D55A3;border-radius:6px;padding:0 6px;line-height:1.3">⬆</span> في شريط المتصفح.</li><li>اختار <b>«إضافة إلى الشاشة الرئيسية»</b> وبعدها <b>«إضافة»</b>.</li></ol><button type="button" style="margin-top:16px;width:100%;min-height:46px;border:0;border-radius:10px;background:#0D55A3;color:#fff;font:700 16px inherit">تمام</button></div>';
+    o.onclick=function(e){if(e.target===o||e.target.tagName==='BUTTON')o.remove();};document.body.appendChild(o);
+  }
   function showBtn(){
     if(isStandalone()||dismissed()||document.getElementById('statInstallBtn'))return;
     var wrap=document.createElement('div');
@@ -33048,7 +33094,7 @@ boot();
     go.type='button';go.textContent='📲 تثبيت التطبيق';
     go.style.cssText='background:none;border:0;color:#fff;font:inherit;cursor:pointer;padding:0';
     go.onclick=function(){
-      if(!deferred)return;
+      if(!deferred){if(isIOS())iosSteps();return;}
       deferred.prompt();
       deferred.userChoice.then(function(r){
         if(r&&r.outcome==='accepted'&&typeof showToast==='function')showToast('تم تثبيت منصة الإحصاء','success');
@@ -33064,6 +33110,7 @@ boot();
   }
   window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferred=e;showBtn();});
   window.addEventListener('appinstalled',function(){deferred=null;removeBtn();});
+  if(isIOS()&&!isStandalone())setTimeout(showBtn,1500);
 })();
 </script>
 
