@@ -11156,6 +11156,7 @@ function renderAuditResultsArea(){
     'override_conflict': 'تجاوز تعارض',
     'assign_work_unit': 'تكليف وحدة',
     'unassign_work_unit': 'إلغاء تكليف',
+    'delete_frame_units': 'حذف استمارات من الإطار',
     'submit_progress': 'تسجيل إنجاز',
     'review_progress': 'مراجعة إنجاز',
     'request_seating': 'طلب تسكين',
@@ -29633,6 +29634,10 @@ async function renderProjectUnitsTab(proj){
               إلغاء إسناد المحدد
             </button>
           </div>` : ''}
+          ${profile?.role==='admin' ? `
+            <button class="btn btn-danger btn-sm" onclick="openFrameDeleteSelectedV67()">
+              🗑️ حذف المحدد
+            </button>` : ''}
         </div>
       </div>
 
@@ -30992,6 +30997,65 @@ async function submitFrameUnassignV11(){
     c12027InvalidateFrameCache();
     await renderProjectUnitsTab(state.activeProjectCache);
   }catch(err){
+    showToast(err.message,'danger');
+  }
+}
+
+/* V67: admin deletes selected forms from the frame. The server re-checks the role,
+   refuses forms with field work or linked records, and keeps a full copy of each. */
+function openFrameDeleteSelectedV67(){
+  if(profile?.role!=='admin') return showToast('حذف الاستمارات متاح للأدمن فقط','danger');
+  const n=frameV11.selected.size;
+  if(!n) return showToast('حدد استمارة واحدة على الأقل','danger');
+  const rows=(frameV11.rows||[]).filter(r=>frameV11.selected.has(r.work_unit_id));
+  if(rows.length!==n) return showToast('حدّث الشاشة وأعد التحديد','danger');
+  showModal('frameDeleteV67Modal',`
+    <div class="modal-box">
+      <h3>🗑️ حذف استمارات من الإطار</h3>
+      <p class="sub">${fmtNum(n)} استمارة محددة. الحذف نهائي من الإطار ومن إسناد الباحث.</p>
+      <div class="table-wrap" style="max-height:240px;overflow:auto;margin-bottom:12px;">
+        <table><thead><tr><th>المسلسل</th><th>الاستمارة</th><th>الباحث</th></tr></thead><tbody>
+          ${rows.map(r=>`<tr><td class="nums">${esc(r.frame_serial||'—')}</td><td>${esc(r.entity_name||r.vel_name||'—')}</td><td>${esc(r.researcher_name||'غير مسند')}</td></tr>`).join('')}
+        </tbody></table>
+      </div>
+      <p class="subtle">الاستمارات التي بدأ استيفاؤها أو عليها جودة أو طلب نقل لا تُحذف.</p>
+      <div class="field">
+        <label>سبب الحذف *</label>
+        <textarea id="fr_delete_reason" class="input" rows="2" placeholder="مثال: استمارة مكررة في الإطار"></textarea>
+      </div>
+      <div class="field">
+        <label>للتأكيد اكتب عدد الاستمارات (${fmtNum(n)}) *</label>
+        <input id="fr_delete_count" class="input nums" type="number" min="1" autocomplete="off">
+      </div>
+      <div class="flex-end">
+        <button class="btn btn-outline" onclick="closeModal('frameDeleteV67Modal')">إلغاء</button>
+        <button id="fr_delete_btn" class="btn btn-danger" onclick="submitFrameDeleteV67()">حذف نهائي</button>
+      </div>
+    </div>`);
+}
+
+async function submitFrameDeleteV67(){
+  const reason=document.getElementById('fr_delete_reason')?.value.trim()||'';
+  const ids=[...frameV11.selected];
+  if(reason.length<5) return showToast('أدخل سببًا لا يقل عن 5 أحرف','danger');
+  if(!ids.length || Number(document.getElementById('fr_delete_count')?.value)!==ids.length)
+    return showToast('العدد المكتوب لا يطابق عدد الاستمارات المحددة','danger');
+  const btn=document.getElementById('fr_delete_btn');
+  if(btn?.disabled) return;
+  if(btn) btn.disabled=true;
+  try{
+    const n=await callRPC('admin_delete_frame_units_v67',{
+      p_project_id:state.activeProjectCache.id,
+      p_cycle_id:frameCycleIdV11(state.activeProjectCache),
+      p_work_unit_ids:ids,
+      p_reason:reason
+    });
+    closeModal('frameDeleteV67Modal');
+    resetFrameSelectionV11();
+    showToast(`✅ تم حذف ${fmtNum(n||0)} استمارة من الإطار`,'success');
+    await c12027RefreshFrame();
+  }catch(err){
+    if(btn) btn.disabled=false;
     showToast(err.message,'danger');
   }
 }
