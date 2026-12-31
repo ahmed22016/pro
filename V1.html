@@ -6288,6 +6288,11 @@ async function renderWorkerDetail(){
               ⚖️ إجراء تأديبي
             </button>
           ` : ''}
+          ${canExportWorkerCv() ? `
+            <button class="btn btn-outline btn-sm" onclick="exportWorkerCv(${jsa(w.id)},this)">
+              📄 السيرة الذاتية PDF
+            </button>
+          ` : ''}
           ${canManageWorkerBadges() && w.current_assignment_id ? `
             <button class="btn btn-outline btn-sm"
                     onclick="issueAndPrintWorkerBadge(${jsa(w.current_assignment_id)})">
@@ -6444,6 +6449,115 @@ async function renderWorkerDetail(){
   }
 }
 
+/* ===== V74: السيرة الذاتية للمشتغل (طباعة / PDF) ===== */
+function canExportWorkerCv(){ return canViewWorkerAssignments() && pmFx('w_xlsx')!=='deny'; }
+const CV_KIND={penalty:'خصم',quality:'خطأ جودة',dismissal:'فصل من المشروع',replacement:'استبدال'};
+/* The photo lives in Google Drive. The service answers with JSON only after the new action is published; until then the page offers a manual choice */
+async function cvPhoto(id){
+  assertWorkerMediaAppsScriptReady();
+  const {data:{session}}=await sb.auth.getSession(); if(!session?.access_token) throw new Error('انتهت جلسة الدخول');
+  const stop=new AbortController(),t=setTimeout(()=>stop.abort(),20000);
+  try{
+    const r=await fetch(WORKER_MEDIA_APPS_SCRIPT_URL,{method:'POST',credentials:'omit',signal:stop.signal,
+      body:new URLSearchParams({action:'worker_photo_json',access_token:session.access_token,individual_id:id})});
+    const o=await r.json();
+    if(!o?.ok||!/^[A-Za-z0-9+/=\s]+$/.test(o.base64||'')||!/^image\/(jpeg|png|webp)$/.test(o.mime_type||'')) throw new Error(o?.error||'الصورة غير متاحة');
+    return `data:${o.mime_type};base64,${o.base64}`;
+  }finally{ clearTimeout(t); }
+}
+/* Rewards come from four places. The database returns only what this account may read */
+async function cvRewards(id){
+  const out=[],failed=[];
+  const add=async(label,query,map)=>{ try{ const {data,error}=await query; if(error) throw error; (data||[]).forEach(x=>out.push(map(x))); }catch(e){ console.warn('[cv rewards]',label,e.message); failed.push(label); } };
+  await Promise.all([
+    add('مكافآت المشروعات',sb.from('project_rewards').select('reward_date,reward_type,description,amount,projects(name)').eq('individual_id',id).in('status',['approved','posted']),
+      x=>({on:x.reward_date,src:x.projects?.name,kind:x.reward_type||'مكافأة',why:x.description,amount:x.amount})),
+    add('الإثابات',sb.from('discipline_records').select('action_date,reason,amount,projects(name)').eq('individual_id',id).eq('type','reward'),
+      x=>({on:x.action_date,src:x.projects?.name,kind:'إثابة',why:x.reason,amount:x.amount})),
+    add('المكافآت المعتمدة',sb.from('bonuses').select('approved_at,reason,amount,projects(name)').eq('individual_id',id).eq('status','approved'),
+      x=>({on:x.approved_at,src:x.projects?.name,kind:'مكافأة',why:x.reason,amount:x.amount})),
+    add('الصرف العام',sb.from('gd_lines').select('amount,note,gd_batches!inner(title,kind,status,decision_no,decision_date,issued_at)').eq('individual_id',id).in('gd_batches.status',['approved','issued','paid']),
+      x=>{ const b=x.gd_batches; return {on:b.decision_date||b.issued_at,src:'صرف عام',kind:({incentive:'حافز',special_reward:'مكافأة خاصة',allowance:'بدل',extra_effort:'جهود غير عادية'})[b.kind]||'مكافأة',why:[b.title,b.decision_no?'قرار '+b.decision_no:''].filter(Boolean).join('، '),amount:x.amount}; })
+  ]);
+  out.sort((a,b)=>String(b.on||'').localeCompare(String(a.on||'')));
+  return {rows:out,failed};
+}
+function workerCvHtml(d){
+  const w=d.w,nid=nidInfo(w.national_id),e=v=>esc(v),A=(d.assignments||[]).filter(a=>a.status!=='cancelled'),now=A.filter(a=>a.status==='active'),old=A.filter(a=>a.status!=='active');
+  const row=(k,v,c='')=>v?`<div class="${c}"><dt>${k}</dt><dd>${v}</dd></div>`:'', ltr=v=>v?`<bdi dir="ltr">${e(v)}</bdi>`:'', money=n=>`<bdi>${fmtNum(n)}</bdi> ج.م`;
+  const count=(n,one,two,few,many)=>n===1?one:n===2?two:n<=10?`${fmtNum(n)} ${few}`:`${fmtNum(n)} ${many}`;
+  const roles=[...new Set(now.map(a=>slotRoleAr(a.role)))].join('، ');
+  const can=[w.fully_available&&'متفرغ للعمل بالكامل',w.can_work_outside_residence&&'العمل خارج محل الإقامة',w.can_work_outside_governorate&&'العمل خارج المحافظة',w.can_work_holidays&&'العمل في الإجازات'].filter(Boolean);
+  const proj=L=>`<table class="p"><thead><tr><th>المشروع</th><th>الدور</th><th>المحافظة</th><th>من</th><th>إلى</th></tr></thead><tbody>${L.map(a=>`<tr><td><b>${e(a.project_name)}</b><small><bdi dir="ltr">${e(a.slot_code||'')}</bdi></small></td><td>${e(slotRoleAr(a.role))}</td><td>${e(a.governorate_name||'—')}</td><td>${fmtDate(a.start_date)}</td><td>${a.status==='active'?'<b class="on">مستمر</b>':fmtDate(a.end_date)}</td></tr>`).join('')}</tbody></table>`;
+  const P=d.penalties?.rows||[],pSum=P.reduce((s,r)=>s+Number(r.amount||0),0),R=d.rewards?.rows||[],rSum=R.reduce((s,r)=>s+Number(r.amount||0),0);
+  const pen=!d.penalties?'':`<section class="pen"><h2>الجزاءات</h2>${d.penalties.banned?'<p class="warn">موقوف من المشاركة في المشروعات المستقبلية.</p>':''}${d.penalties.err?`<p class="warn">تعذر تحميل سجل الجزاءات: ${e(d.penalties.err)}</p>`
+    :P.length?`<table><thead><tr><th>التاريخ</th><th>المشروع</th><th>النوع</th><th>السبب</th><th>المبلغ</th></tr></thead><tbody>${P.map(r=>`<tr><td>${fmtDate(r.on)}</td><td>${e(r.project||'—')}</td><td>${e(CV_KIND[r.kind]||r.kind||'—')}</td><td>${e(r.why||'—')}</td><td class="m">${Number(r.amount)?money(r.amount):'—'}</td></tr>`).join('')}</tbody><tbody class="sum"><tr><td colspan="4">إجمالي الجزاءات المالية</td><td class="m">${money(pSum)}</td></tr></tbody></table>`:'<p class="none">لا توجد جزاءات مسجلة.</p>'}</section>`;
+  const rew=!d.rewards?'':`<section class="rew"><header class="mini"><div><h2>سجل المكافآت</h2><p>${e(w.full_name)}</p></div><img src="${e(d.logo)}" alt="الجهاز المركزي للتعبئة العامة والإحصاء"></header>
+    ${R.length?`<div class="total"><span>إجمالي المكافآت المعتمدة</span><strong>${money(rSum)}</strong><span>${count(R.length,'مكافأة واحدة','مكافأتان','مكافآت','مكافأة')}</span></div><table><thead><tr><th>التاريخ</th><th>المشروع أو الجهة</th><th>النوع</th><th>البيان</th><th>المبلغ</th></tr></thead><tbody>${R.map(r=>`<tr><td>${fmtDate(r.on)}</td><td>${e(r.src||'—')}</td><td>${e(r.kind)}</td><td>${e(r.why||'—')}</td><td class="m">${Number(r.amount)?money(r.amount):'—'}</td></tr>`).join('')}</tbody></table>`:d.rewards.failed.length?'':'<p class="none">لا توجد مكافآت معتمدة مسجلة.</p>'}
+    ${d.rewards.failed.length?`<p class="warn">تعذر تحميل: ${e(d.rewards.failed.join('، '))}. القائمة غير مكتملة.</p>`:''}</section>`;
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${e(prName('السيرة الذاتية - '+w.full_name))}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Readex+Pro:wght@500;600;700&display=swap"><style>
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+html{background:#d9dee5}body{margin:0;color:#1a2333;font:400 10.5pt/1.55 'IBM Plex Sans Arabic',Tahoma,Arial,sans-serif}
+h1,h2,h3,.total strong{font-family:'Readex Pro',Tahoma,Arial,sans-serif;margin:0;line-height:1.3}
+.bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:center;padding:10px 16px;background:#fff;border-bottom:1px solid #c5ccd6;font-size:15px}
+.bar button,.bar .file{font:600 15px 'IBM Plex Sans Arabic',Tahoma,sans-serif;min-height:44px;padding:9px 20px;border-radius:8px;border:1px solid #1d3f94;background:#fff;color:#1d3f94;cursor:pointer}.bar button{background:#1d3f94;color:#fff}
+.bar label{display:flex;gap:7px;align-items:center;min-height:44px;cursor:pointer}.bar input[type=checkbox]{width:19px;height:19px;accent-color:#1d3f94}.bar input[type=file]{position:absolute;opacity:0;width:1px;height:1px}.bar :focus-visible,.file:focus-within{outline:3px solid #2ba6de;outline-offset:2px}
+.sheet{width:210mm;max-width:100%;min-height:297mm;margin:18px auto;padding:12mm;background:#fff}
+.top{display:grid;grid-template-columns:35mm minmax(0,1fr) 27mm;gap:7mm;align-items:center;padding-bottom:5mm;border-bottom:1.2mm solid #1d3f94}
+.photo{width:35mm;height:45mm;border-radius:2mm;object-fit:cover;background:#eaf3fa;display:grid;place-items:center;text-align:center;color:#51627a;font-size:9pt;overflow:hidden}
+.top h1{font-size:21pt;font-weight:700;color:#1d3f94;text-wrap:balance}.top .r{font-size:12.5pt;font-weight:500;margin:1mm 0 0}.top .s{margin:2.5mm 0 0;color:#46546a}.logo{width:27mm}.logo,.mini img{clip-path:inset(4%)}
+.data{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 9mm}section{margin-top:6mm}
+h2{font-size:13pt;font-weight:600;color:#1d3f94;margin-bottom:2mm;break-after:avoid}h3{font-size:10.5pt;font-weight:600;margin:3mm 0 1.5mm;break-after:avoid}
+dl{margin:0}dl div{display:grid;grid-template-columns:29mm minmax(0,1fr);gap:2mm;padding:1mm 0;border-bottom:.2mm solid #dfe5ec;break-inside:avoid}dt{color:#5a677b}dd{margin:0;font-weight:500;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:9.5pt}th{background:#1d3f94;color:#fff;font-weight:500;text-align:start;padding:1.6mm 2.5mm}td{padding:1.5mm 2.5mm;border-bottom:.2mm solid #d5dce5;vertical-align:top;overflow-wrap:anywhere}tr{break-inside:avoid}
+.p th:first-child{width:42%}td small{display:block;color:#5a677b;font-size:8.5pt}td b{font-weight:600}.on{color:#0f6b46}td:first-child,.m,.p td:nth-child(n+4){white-space:nowrap}.p td:first-child{white-space:normal}.sum td{font-weight:600;border-bottom:0;background:#eef2f8}.pen .sum td:first-child{white-space:normal}
+.none{margin:0;color:#46546a}.warn{margin:0 0 2mm;padding:2mm 3mm;background:#fdeceb;color:#8c1d18;font-weight:500;border-radius:1.5mm}
+.rew{break-before:page;margin-top:0;padding-top:0}.mini{display:flex;justify-content:space-between;align-items:center;padding-bottom:4mm;margin-bottom:6mm;border-bottom:1.2mm solid #1d3f94}.mini h2{font-size:18pt;margin:0}.mini p{margin:0;font-weight:500}.mini img{width:22mm}
+.total{display:flex;align-items:baseline;gap:6mm;padding:4mm 5mm;margin-bottom:5mm;background:#1d3f94;color:#fff;border-radius:2mm}.total strong{font-size:19pt}.total span:last-child{margin-inline-start:auto}
+.foot{margin-top:8mm;padding-top:2mm;border-top:.2mm solid #c5ccd6;color:#5a677b;font-size:8.5pt;break-inside:avoid}
+.no-id .id,.no-pen .pen,.no-rew .rew{display:none!important}
+@page{size:A4 portrait;margin:12mm 12mm 14mm;@bottom-center{content:counter(page) " / " counter(pages);font:9pt Tahoma,sans-serif;color:#5a677b}}
+@media screen{.rew{margin-top:14mm;padding-top:10mm;border-top:2px dashed #aab4c2}}
+@media print{html{background:#fff}.bar{display:none}.sheet{width:auto;min-height:0;margin:0;padding:0}}
+@media screen and (max-width:700px){.sheet{padding:16px}.top{grid-template-columns:28mm minmax(0,1fr)}.logo{display:none}.photo{width:28mm;height:36mm}.data{grid-template-columns:minmax(0,1fr)}section{overflow-x:auto}table{min-width:500px}}
+</style></head><body><div class="bar"><button type="button" id="go">طباعة أو حفظ PDF</button><label><input type="checkbox" data-c="no-id" checked>الرقم القومي والاتصال</label>${d.penalties?'<label><input type="checkbox" data-c="no-pen" checked>الجزاءات</label>':''}${d.rewards?'<label><input type="checkbox" data-c="no-rew" checked>المكافآت</label>':''}<label class="file"><input type="file" id="pick" accept="image/jpeg,image/png,image/webp">${d.photo?'تغيير الصورة':'اختيار الصورة'}</label></div>
+<main class="sheet"><header class="top">${d.photo?`<img class="photo" id="ph" src="${e(d.photo)}" alt="صورة ${e(w.full_name)}">`:'<div class="photo" id="ph">الصورة الشخصية</div>'}<div><h1>${e(w.full_name)}</h1><p class="r">${e(roles||workerTypeAr(w))}${roles?`، ${e(workerTypeAr(w))}`:''}</p><p class="s">${e(w.governorate_name||'')}${A.length?`${w.governorate_name?'. ':''}شارك في ${count(A.length,'مشروع واحد','مشروعين','مشروعات','مشروعًا')}${now.length?`، منها ${count(now.length,'مشروع مستمر','مشروعان مستمران','مشروعات مستمرة','مشروعًا مستمرًا')}`:''}.`:''}</p></div><img class="logo" src="${e(d.logo)}" alt="الجهاز المركزي للتعبئة العامة والإحصاء"></header>
+<div class="data"><section><h2>البيانات الشخصية والوظيفية</h2><dl>${row('الرقم القومي',ltr(w.national_id),'id')}${nid?row('تاريخ الميلاد',`${fmtDate(nid.birth)} (${fmtNum(nid.age)} سنة)`):''}${row('الهاتف',[w.phone,w.phone2].filter(Boolean).map(ltr).join('، '),'id')}${row('العنوان',e(w.address||''),'id')}${row('طبيعة الارتباط',e(workerTypeAr(w)))}${row('الرقم الكودي',ltr(w.internal_employee_code))}${w.job_group?row('المجموعة والمستوى',jobSummary(w)):''}${w.admin_position?row('الوظيفة الإدارية',jobPositionAr(w)):''}</dl></section>
+<section><h2>المؤهل العلمي</h2><dl>${[row('المؤهل',e(w.qualification||'')),row('الكلية',e(w.college||'')),row('التخصص',e(w.specialization||'')),row('سنة التخرج',ltr(w.grad_year))].join('')||'<p class="none">لا توجد بيانات مسجلة.</p>'}</dl>${can.length?`<h3>الإتاحة للعمل</h3><p class="none">${can.join('، ')}.</p>`:''}</section></div>
+<section><h2>المشروعات</h2>${d.assignErr?`<p class="warn">تعذر تحميل المشروعات: ${e(d.assignErr)}</p>`:A.length?proj([...now,...old]):'<p class="none">لا توجد مشروعات مسجلة.</p>'}</section>
+${pen}${rew}<footer class="foot">صدرت من منصة العمل الموحد في ${fmtDate(new Date())} بواسطة ${e(d.by||'—')}. تعرض البيانات المتاحة لصلاحية من أصدرها.</footer></main></body></html>`;
+}
+/* The controls are wired from the platform page, so the document itself carries no script */
+function cvWire(doc,print){
+  doc.querySelectorAll('[data-c]').forEach(x=>x.onchange=()=>doc.body.classList.toggle(x.dataset.c,!x.checked));
+  doc.getElementById('go').onclick=print;
+  doc.getElementById('pick').onchange=ev=>{ const f=ev.target.files[0]; if(!f) return; const r=new FileReader();
+    r.onload=()=>{ const i=doc.createElement('img'); i.className='photo'; i.id='ph'; i.alt='الصورة الشخصية'; i.src=r.result; doc.getElementById('ph').replaceWith(i); }; r.readAsDataURL(f); };
+}
+async function exportWorkerCv(id,b){
+  if(!canExportWorkerCv()) return showToast('غير مصرح لك بتصدير السيرة الذاتية','danger');
+  const win=window.open('','_blank','width=1000,height=900'); if(!win) return showToast('تعذر فتح السيرة الذاتية. اسمح بالنوافذ المنبثقة','danger');   // opened on the click itself, or the browser blocks it
+  win.document.write('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>السيرة الذاتية</title><body style="font:16px Tahoma;padding:32px">جارِ تجهيز السيرة الذاتية...</body></html>'); win.document.close();
+  if(b) b.disabled=true;
+  try{
+    const {data:w,error}=await visibleWorkerQuery(sb.from('v_workers_registry').select('*')).eq('id',id).maybeSingle(); if(error||!w) throw new Error('لم يتم العثور على المشتغل');
+    let assignErr='',photoErr='';
+    const [jf,assignments,penalties,rewards,photo]=await Promise.all([
+      jobFetchFields([id]).then(m=>m.get(String(id))).catch(()=>null),
+      callRPC('get_worker_assignments',{p_individual_id:id}).catch(e=>{ assignErr=e.message; return []; }),
+      canViewWorkerPenalties()?callRPC('worker_penalties_v51',{p_id:id}).catch(e=>({err:e.message,rows:[]})):null,
+      canViewWorkerFinance()?cvRewards(id):null,
+      cvPhoto(id).catch(e=>{ photoErr=e.message; return ''; })
+    ]);
+    if(jf) Object.assign(w,{...jf,contract_type:w.contract_type||jf.contract_type});
+    if(win.closed) return;
+    win.document.open(); win.document.write(workerCvHtml({w,assignments,assignErr,penalties,rewards,photo,by:profile?.full_name,logo:new URL('stat-icon-512.png',location.href).href})); win.document.close();
+    cvWire(win.document,async()=>{ try{ await win.document.fonts.ready; }catch(_){} win.focus(); win.print(); });
+    if(!photo){ console.warn('[cv photo]',photoErr); showToast('الصورة لم تُحمّل تلقائيًا. اخترها من أعلى صفحة السيرة الذاتية','info'); }
+  }catch(e){ try{ win.close(); }catch(_){} showToast('تعذر تجهيز السيرة الذاتية: '+e.message,'danger'); }finally{ if(b) b.disabled=false; }
+}
+/* ===== V74 end ===== */
 async function openWorkerInterviewRequest(workerId){
   if(!canManageWorkerInterview()) return showToast('هذه الصلاحية مخصصة للجنة المقابلة', 'danger');
   const { data: w, error } = await visibleWorkerQuery(sb.from('v_workers_registry')
