@@ -75,7 +75,7 @@ tfoot td{background:#e8ecf0;font-weight:800;border-top:2px solid var(--ink)}
     <select id="fStatus" aria-label="تصنيف المشروع">
       <option value="">كل التصنيفات</option><option value="active">نشط</option>
       <option value="notactive">غير نشط (الكل)</option><option value="draft">قيد الإعداد</option>
-      <option value="done">منتهي</option>
+      <option value="done">منتهٍ</option>
     </select>
     <input id="fSearch" type="search" placeholder="بحث باسم المشروع…" aria-label="بحث">
     <label style="font-size:13px">يبدأ من <input id="fFrom" type="date"></label>
@@ -93,7 +93,7 @@ tfoot td{background:#e8ecf0;font-weight:800;border-top:2px solid var(--ink)}
         <th>م</th><th>اسم المشروع</th><th>التصنيف</th><th>تاريخ البداية</th><th>تاريخ النهاية</th><th>المدة (يوم)</th>
         <th>الباحثون</th><th>المراجعون</th><th>إجمالي الإطار</th><th>المسند للباحثين</th><th>المستوفى كاملًا</th><th>نسبة الإنجاز</th>
       </tr></thead>
-      <tbody id="rows"><tr><td colspan="12" class="msg">جارِ تحميل البيانات…</td></tr></tbody><tfoot id="foot"></tfoot>
+      <tbody id="rows"><tr><td colspan="12" class="msg">جارٍ تحميل البيانات…</td></tr></tbody><tfoot id="foot"></tfoot>
     </table>
   </div>
   <p class="note noprint" id="note"></p>
@@ -114,7 +114,7 @@ const $=id=>document.getElementById(id);
 const nf=n=>Number(n||0).toLocaleString('ar-EG');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const GRP=s=>s==='active'?'active':['draft','planning'].includes(s)?'draft':['finished','closed'].includes(s)?'done':'other';
-const LABEL={active:'نشط',draft:'قيد الإعداد',done:'منتهي',other:'ملغى / أخرى'};
+const LABEL={active:'نشط',draft:'قيد الإعداد',done:'منتهٍ',other:'ملغى / أخرى'};
 const days=(a,b)=>a&&b?Math.max(0,Math.round((new Date(b)-new Date(a))/864e5)+1):0;
 let ME=null,DATA=[],partialErrors=0;
 
@@ -179,7 +179,7 @@ async function pool(items,limit,fn){
 }
 
 async function load(){
-  $('rows').innerHTML='<tr><td colspan="12" class="msg">جارِ تحميل البيانات من قاعدة البيانات…</td></tr>';
+  $('rows').innerHTML='<tr><td colspan="12" class="msg">جارٍ تحميل البيانات من قاعدة البيانات…</td></tr>';
   ['bXls','bPdf'].forEach(i=>$(i).disabled=true);partialErrors=0;
   try{
     const projects=await listProjects();
@@ -229,9 +229,9 @@ function render(){
     <td>${nf(ft)}</td><td>${nf(as)}</td><td>${nf(dn)}</td><td>${tp.toFixed(1)}%</td></tr>`:'';
   $('printHead').textContent='تاريخ إصدار التقرير: '+new Date().toLocaleDateString('ar-EG')+' – التصنيف: '+$('fStatus').selectedOptions[0].text;
   $('note').textContent='المصدر: بيانات المنصة الحية (المشروعات، هيكل المشتغلين، إطار العمل، موقف التنفيذ). نسبة الإنجاز = المستوفى كاملًا ÷ '+
-    (CFG.BASIS==='assigned'?'المسند للباحثين':'إجمالي الإطار')+'. الباحثون والمراجعون = الخانات المسكّنة فعليًا. '+
+    (CFG.BASIS==='assigned'?'المسند للباحثين':'إجمالي الإطار')+'. الباحثون والمراجعون = الخانات المسكَّنة فعليًا. '+
     (ME.role!=='admin'?'عرض المتابعة يقتصر على المشروعات النشطة. ':'')+
-    (partialErrors?`⚠ تعذر تحميل بعض الأرقام (${partialErrors}) وظهرت كـ «—».`:'');
+    (partialErrors?`⚠ تعذّر تحميل بعض الأرقام (${partialErrors})، وتظهر على هيئة «—».`:'');
 }
 $('bPdf').onclick=()=>window.print();
 

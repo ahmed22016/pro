@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <script>
+/* صيغة الاسم بعد العدد: 3–10 جمع، 11–99 مفرد منصوب، وغير ذلك مفرد */
+function arCountWord(v,one,few,many){const n=parseInt(String(v??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d]/g,''),10)%100;return n>=3&&n<=10?few:n>=11?many:one;}
 /* لو المتصفح فاتح "وضع سطح المكتب" على موبايل، الصفحة بتتعرض صغيرة جدًا: نكبّرها لعرض الشاشة */
 (function(){try{
   var fit=function(){
@@ -148,17 +150,17 @@ const money=v=>num(v)+' ج.م';
 const d8=v=>v?new Date(v).toLocaleDateString('ar-EG',{day:'numeric',month:'long',year:'numeric'}):'—';
 const ROLE={researcher:'باحث',reviewer:'مراجع',supervisor:'مشرف',coordinator:'منسق'};
 const UST={full:['استيفاء كامل','p-full'],partial:['جزئي','p-partial'],excluded:['مستبعد','p-excluded']};
-const ust=s=>UST[s]||['لسه','p-pending'];
+const ust=s=>UST[s]||['لم يُستوفَ بعد','p-pending'];
 const ENTRY={fieldwork:'إنتاج العمل الميداني',training:'التدريب',transport:'الانتقالات',reward:'إثابات',penalty:'جزاءات',adjustment:'تسويات'};
-const ADV={draft:'مسودة',approved:'معتمدة',paid:'اتصرفت',settled:'تمت المقاصة'};
+const ADV={draft:'مسودة',approved:'معتمدة',paid:'صُرفت',settled:'تمت المقاصة'};
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const I={research:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h8"/>',record:'<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/>',bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',work:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',money:'<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',train:'<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',badge:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M6 16c.8-1.6 5.2-1.6 6 0M15 10h3M15 13h3"/>',out:'<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>',key:'<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-4 4.3-6 8-6s6.8 2 8 6"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'};
 function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),3200);}
 function errAr(e){const m=String(e?.message||e||'');
-  if(/Invalid login credentials/i.test(m))return 'الرقم القومي أو كلمة السر غير صحيحة';
-  if(/Failed to fetch|NetworkError|network/i.test(m))return 'مفيش اتصال بالإنترنت';
-  if(/same.*password|should be different/i.test(m))return 'كلمة السر الجديدة لازم تختلف عن القديمة';
-  return m||'حصل خطأ';}
+  if(/Invalid login credentials/i.test(m))return 'الرقم القومي أو كلمة المرور غير صحيحة';
+  if(/Failed to fetch|NetworkError|network/i.test(m))return 'لا يوجد اتصال بالإنترنت.';
+  if(/same.*password|should be different/i.test(m))return 'يجب أن تختلف كلمة المرور الجديدة عن الحالية.';
+  return m||'تعذّر إتمام العملية.';}
 
 /* ---------- الدخول ---------- */
 function renderLogin(msg,ok){
@@ -167,18 +169,18 @@ function renderLogin(msg,ok){
     <div class="gl"></div>
     <h1>بوابة المشتغل</h1><p>الجهاز المركزي للتعبئة العامة والإحصاء</p>
     ${msg?`<div class="${ok?'ok':'err'}">${esc(msg)}</div>`:''}
-    <label>الرقم القومي<input id="nid" inputmode="numeric" autocomplete="username" maxlength="14" dir="ltr" placeholder="14 رقم" required></label>
-    <label>كلمة السر<input id="pw" type="password" autocomplete="current-password" dir="ltr" required></label>
+    <label>الرقم القومي<input id="nid" inputmode="numeric" autocomplete="username" maxlength="14" dir="ltr" placeholder="14 رقمًا" required></label>
+    <label>كلمة المرور<input id="pw" type="password" autocomplete="current-password" dir="ltr" required></label>
     <button class="btn gold" id="lb" type="submit" style="min-height:50px;font-size:16px">دخول</button>
-    <button class="link" type="button" id="fg">نسيت كلمة السر؟</button>
+    <button class="link" type="button" id="fg">نسيت كلمة المرور؟</button>
     <div id="fgm"></div>
   </form></div>`;
   $('nid').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,14);});
-  $('fg').onclick=()=>{$('fgm').innerHTML='<div class="ok">كلّم مسؤول المحافظة أو الإدارة، وهو يرجّع كلمة السر للكلمة الأولى من المنصة. وبعدها ادخل وغيّرها.</div>';};
+  $('fg').onclick=()=>{$('fgm').innerHTML='<div class="ok">يُرجى التواصل مع مسؤول المحافظة أو الإدارة لإعادة كلمة المرور إلى الكلمة الأولية من المنصة، ثم الدخول وتغييرها.</div>';};
   $('lf').onsubmit=async e=>{e.preventDefault();
     const nid=$('nid').value.trim(),pw=$('pw').value;
-    if(!/^\d{14}$/.test(nid))return renderLogin('الرقم القومي لازم يكون 14 رقم');
-    $('lb').disabled=true;$('lb').textContent='جارِ الدخول...';
+    if(!/^\d{14}$/.test(nid))return renderLogin('يجب أن يتكون الرقم القومي من 14 رقمًا.');
+    $('lb').disabled=true;$('lb').textContent='جارٍ الدخول...';
     const {error}=await sb.auth.signInWithPassword({email:nid+EMAIL_DOMAIN,password:pw});
     if(error)return renderLogin(errAr(error));
     boot();
@@ -190,28 +192,28 @@ function renderChangePw(first){
   const nid=String(S.data?.me?.national_id||'');
   $('root').innerHTML=`<div class="auth"><form class="box" id="cf">
     <div class="gl"></div>
-    <h1>${first?'غيّر كلمة السر':'تغيير كلمة السر'}</h1>
-    <p>${first?'دي أول مرة تدخل. اختار كلمة سر جديدة خاصة بيك قبل ما تكمّل.':'اختار كلمة سر جديدة.'}</p>
+    <h1>${first?'غيّر كلمة المرور':'تغيير كلمة المرور'}</h1>
+    <p>${first?'هذا أول دخول لك. يُرجى اختيار كلمة مرور جديدة خاصة بك للمتابعة.':'يُرجى اختيار كلمة مرور جديدة.'}</p>
     <div id="cm"></div>
-    <label>كلمة السر الجديدة<input id="p1" type="password" autocomplete="new-password" dir="ltr" required></label>
-    <label>اكتبها تاني<input id="p2" type="password" autocomplete="new-password" dir="ltr" required></label>
-    <p style="font-size:12px">8 حروف على الأقل، فيها حروف وأرقام، ومختلفة عن الكلمة الأولى، وما تكونش جزء من الرقم القومي.</p>
-    <button class="btn gold" id="cb" type="submit" style="min-height:50px">حفظ كلمة السر</button>
+    <label>كلمة المرور الجديدة<input id="p1" type="password" autocomplete="new-password" dir="ltr" required></label>
+    <label>تأكيد كلمة المرور<input id="p2" type="password" autocomplete="new-password" dir="ltr" required></label>
+    <p style="font-size:12px">8 أحرف على الأقل، تتضمن حروفًا وأرقامًا، وتختلف عن الكلمة الأولية، ولا تكون جزءًا من الرقم القومي.</p>
+    <button class="btn gold" id="cb" type="submit" style="min-height:50px">حفظ كلمة المرور</button>
     ${first?'<button class="link" type="button" id="lo">خروج</button>':'<button class="link" type="button" id="bk">رجوع</button>'}
   </form></div>`;
   const bad=m=>{$('cm').innerHTML=`<div class="err">${esc(m)}</div>`;};
   if($('lo'))$('lo').onclick=logout; if($('bk'))$('bk').onclick=()=>render();
   $('cf').onsubmit=async e=>{e.preventDefault();
     const a=$('p1').value,b=$('p2').value;
-    if(a!==b)return bad('الكلمتين مش زي بعض');
-    if(a.length<8||!/[A-Za-z؀-ۿ]/.test(a)||!/\d/.test(a))return bad('لازم 8 حروف على الأقل وفيها حروف وأرقام');
-    if(nid&&(a==='Capmas@'+nid.slice(-4)||a.includes(nid.slice(-6))))return bad('اختار كلمة مختلفة عن الكلمة الأولى والرقم القومي');
+    if(a!==b)return bad('كلمتا المرور غير متطابقتين.');
+    if(a.length<8||!/[A-Za-z؀-ۿ]/.test(a)||!/\d/.test(a))return bad('يجب ألا تقل كلمة المرور عن 8 أحرف، وأن تتضمن حروفًا وأرقامًا.');
+    if(nid&&(a==='Capmas@'+nid.slice(-4)||a.includes(nid.slice(-6))))return bad('يُرجى اختيار كلمة مرور مختلفة عن الكلمة الأولية وعن الرقم القومي.');
     $('cb').disabled=true;
     const {error}=await sb.auth.updateUser({password:a});
     if(error){$('cb').disabled=false;return bad(errAr(error));}
     const r=await sb.rpc('worker_password_changed_v1');
     if(r.error){$('cb').disabled=false;return bad(errAr(r.error));}
-    toast('✅ تم حفظ كلمة السر');boot();
+    toast('✅ تم حفظ كلمة المرور');boot();
   };
 }
 
@@ -298,7 +300,7 @@ function noticeItem(n){
 function ago(v){
   const t=new Date(v),d=(Date.now()-t)/864e5;
   if(d<0)return d8(v);
-  if(d<1)return 'النهارده';if(d<2)return 'امبارح';if(d<3)return 'من يومين';if(d<7)return `من ${Math.floor(d)} أيام`;
+  if(d<1)return 'اليوم';if(d<2)return 'أمس';if(d<3)return 'منذ يومين';if(d<7)return `منذ ${Math.floor(d)} أيام`;
   return d8(v);
 }
 function home(){
@@ -308,23 +310,23 @@ function home(){
     <div class="nlist">${fresh.map(noticeItem).join('')}</div>
     <button class="link" style="color:var(--navy2)" ${go('notices')}>كل التنبيهات</button></div>`
     :`<div class="hero" style="flex-direction:row;align-items:center;justify-content:space-between;padding:12px 16px">
-      <span style="font-size:13px;color:var(--muted)">مفيش تنبيهات جديدة</span>
+      <span style="font-size:13px;color:var(--muted)">لا توجد تنبيهات جديدة</span>
       ${ns.length?`<button class="link" style="color:var(--navy2);padding:0" ${go('notices')}>كل التنبيهات (${num(ns.length)})</button>`:''}</div>`}
   ${trainCard()}
   ${as.length?`<div class="sec">بحثك الحالي</div>${as.map(a=>{const w=a.work||{},p=pct(w);return `<div class="card rc">
       <div class="rh"><b>${esc(a.project_name)}</b><span class="pill p-full">${esc(ROLE[a.role]||a.role||'')}</span></div>
       <small>${esc(a.governorate||'')}${a.slot_code?' · كود '+esc(a.slot_code):''}</small>
       ${w.total?`<div style="display:flex;align-items:center;gap:10px"><div class="bar" style="flex:1"><i style="width:${p}%"></i></div><b style="font-size:13px;color:var(--teal)">${p}٪</b></div>
-      <small>خلصت ${num((w.full||0)+(w.partial||0)+(w.excluded||0))} من ${num(w.total)} استمارة</small>`:'<small>لسه ما اتسندلكش استمارات</small>'}
-      <button class="btn pri" ${go('work',` data-a="${esc(a.id)}"`)} style="align-self:flex-start">افتح شغلي</button></div>`;}).join('')}`
-    :`<div class="sec">بحثك الحالي</div><div class="card"><div class="empty">مفيش تسكين نشط ليك دلوقتي.</div></div>`}
+      <small>أُنجز ${num((w.full||0)+(w.partial||0)+(w.excluded||0))} من ${num(w.total)} ${arCountWord(num(w.total),'استمارة','استمارات','استمارة')}</small>`:'<small>لم تُسند إليك استمارات بعد.</small>'}
+      <button class="btn pri" ${go('work',` data-a="${esc(a.id)}"`)} style="align-self:flex-start">عرض أعمالي</button></div>`;}).join('')}`
+    :`<div class="sec">بحثك الحالي</div><div class="card"><div class="empty">لا يوجد لديك تسكين نشط حاليًا.</div></div>`}
   ${cands.length?`<div class="sec">مرشح لها</div><button class="card rc" style="width:100%;text-align:right;cursor:pointer" ${go('research',' data-r="cand"')}>
-      <b>${esc(cands[0].project_name)}${cands.length>1?` و${num(cands.length-1)} غيره`:''}</b><small>اتقبلت في التسكين — يبدأ ${esc(d8(cands[0].start_date))}</small></button>`:''}`;
+      <b>${esc(cands[0].project_name)}${cands.length>1?` و${num(cands.length-1)} غيره`:''}</b><small>قُبل تسكينك، ويبدأ ${esc(d8(cands[0].start_date))}</small></button>`:''}`;
 }
 function noticesView(){
   const ns=S.data.notices||[];
-  return `<div class="hero"><span class="lbl">كل التنبيهات</span><span style="font-size:13px;color:var(--muted)">آخر 90 يوم</span></div>
-  <div class="card" style="margin-top:14px">${ns.length?`<div class="nlist" style="padding:8px">${ns.map(noticeItem).join('')}</div>`:'<div class="empty">مفيش تنبيهات</div>'}</div>`;
+  return `<div class="hero"><span class="lbl">كل التنبيهات</span><span style="font-size:13px;color:var(--muted)">آخر 90 يومًا</span></div>
+  <div class="card" style="margin-top:14px">${ns.length?`<div class="nlist" style="padding:8px">${ns.map(noticeItem).join('')}</div>`:'<div class="empty">لا توجد تنبيهات.</div>'}</div>`;
 }
 function research(){
   const as=S.data.assignments||[],cur=curList(),prev=as.filter(a=>a.status!=='active'),cands=upList();
@@ -336,20 +338,20 @@ function research(){
       <small>${esc(a.governorate||'')}${a.slot_code?' · كود '+esc(a.slot_code):''}</small>
       <small>فترة التسكين: ${period(a.start_date,a.end_date||a.project_end)}</small>
       ${w.total?`<div style="display:flex;align-items:center;gap:10px"><div class="bar" style="flex:1"><i style="width:${p}%"></i></div><b style="font-size:13px;color:var(--teal)">${p}٪</b></div>`:''}
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" ${go('work',` data-a="${esc(a.id)}"`)}>شغلي (${num(w.total)})</button>
-      ${tr?`<span class="pill p-pending" style="align-self:center">${num(tr)} تدريب</span>`:''}</div></div>`;}).join('')
-    :'<div class="card"><div class="empty">مفيش تسكين نشط ليك دلوقتي.</div></div>';
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" ${go('work',` data-a="${esc(a.id)}"`)}>أعمالي (${num(w.total)})</button>
+      ${tr?`<span class="pill p-pending" style="align-self:center">${num(tr)} ${arCountWord(num(tr),'تدريب','تدريبات','تدريبًا')}</span>`:''}</div></div>`;}).join('')
+    :'<div class="card"><div class="empty">لا يوجد لديك تسكين نشط حاليًا.</div></div>';
   if(t==='cand')body=cands.length?cands.map(c=>`<div class="card rc">
       <div class="rh"><b>${esc(c.project_name)}</b><span class="pill p-partial">${esc(ROLE[c.role]||c.role||'')}</span></div>
       <small>${esc(c.governorate||'')}${c.slot_code?' · كود '+esc(c.slot_code):''}</small>
       <small>يبدأ تسكينك ${esc(d8(c.start_date))}${c.end_date||c.project_end?' ← '+esc(d8(c.end_date||c.project_end)):''}</small>
-      <small>اتقبلت في التسكين، والشغل والبطاقة هيظهروا هنا أول ما يبدأ البحث.</small></div>`).join('')
-    :'<div class="card"><div class="empty">مفيش أبحاث مرشح لها دلوقتي.</div></div>';
+      <small>قُبل تسكينك. تظهر أعمالك وبطاقتك هنا عند بدء البحث.</small></div>`).join('')
+    :'<div class="card"><div class="empty">لا توجد أبحاث مرشح لها حاليًا.</div></div>';
   if(t==='prev')body=prev.length?prev.map(a=>{const w=a.work||{};return `<div class="card rc">
       <div class="rh"><b>${esc(a.project_name)}</b><span class="pill p-pending">${esc(ROLE[a.role]||a.role||'')}</span></div>
       <small>${esc(a.governorate||'')} · ${period(a.start_date,a.end_date)}</small>
       ${w.total?`<small>الإنجاز: ${num(w.full)} كامل · ${num(w.partial)} جزئي · ${num(w.excluded)} مستبعد من ${num(w.total)}</small>`:''}</div>`;}).join('')
-    :'<div class="card"><div class="empty">مفيش أبحاث سابقة.</div></div>';
+    :'<div class="card"><div class="empty">لا توجد أبحاث سابقة.</div></div>';
   const nT=(S.data.sessions||[]).length+(S.data.materials||[]).length;
   return `<div class="hero"><span class="lbl">أبحاثي</span>
     <div class="chips" style="margin:0">${tabs.map(([k,l,n])=>`<button class="chip ${t===k?'on':''}" data-rt="${k}">${l} (${num(n)})</button>`).join('')}</div>
@@ -368,22 +370,22 @@ function work(a){
   <div class="stats" style="margin-top:12px">
     <div class="stat"><b style="color:var(--teal)">${num(w.full)}</b><small>استيفاء كامل</small></div>
     <div class="stat"><b style="color:var(--amber)">${num(w.partial)}</b><small>جزئي</small></div>
-    <div class="stat"><b style="color:var(--navy2)">${num(w.pending)}</b><small>لسه</small></div></div>
-  <div class="chips">${[['all','الكل',w.total],['pending','لسه',w.pending],['partial','جزئي',w.partial],['full','كامل',w.full],['excluded','مستبعد',w.excluded]].map(([k,l,n])=>`<button class="chip ${S.unitFilter===k?'on':''}" data-f="${k}">${l} (${num(n)})</button>`).join('')}</div>
-  <div class="card">${list.length?list.map(u=>{const [t,c]=ust(u.status);return `<div class="li"><div class="a"><b dir="ltr" style="text-align:right">${esc(u.code||'—')}</b><small>${esc([u.center,u.village].filter(Boolean).join(' · '))}${u.address?' — '+esc(u.address):''}</small></div><span class="pill ${c}">${t}</span></div>`;}).join(''):'<div class="empty">مفيش استمارات هنا</div>'}</div>
-  ${units.length>=400?'<div class="note">ظاهر أول 400 استمارة.</div>':''}
-  ${tr.length?`<div class="sec">التدريب في البحث ده</div><div class="card">${tr.map(t=>`<div class="li"><div class="a"><b>${esc(t.title||'تدريب')}</b><small>${period(t.start_date,t.end_date&&t.end_date!==t.start_date?t.end_date:null)}${t.location?' · '+esc(t.location):''} · حضور ${num(t.attendance_days)} يوم</small></div><span class="pill ${t.participant_status==='passed'||t.participant_status==='attended'?'p-full':'p-pending'}">${esc(st(t.participant_status))}</span></div>`).join('')}</div>`:''}
-  <div class="note">الحالة بتتحدّث من شاشة التنفيذ عند المشرف.</div>`;
+    <div class="stat"><b style="color:var(--navy2)">${num(w.pending)}</b><small>لم يُستوفَ بعد</small></div></div>
+  <div class="chips">${[['all','الكل',w.total],['pending','لم يُستوفَ بعد',w.pending],['partial','جزئي',w.partial],['full','كامل',w.full],['excluded','مستبعد',w.excluded]].map(([k,l,n])=>`<button class="chip ${S.unitFilter===k?'on':''}" data-f="${k}">${l} (${num(n)})</button>`).join('')}</div>
+  <div class="card">${list.length?list.map(u=>{const [t,c]=ust(u.status);return `<div class="li"><div class="a"><b dir="ltr" style="text-align:right">${esc(u.code||'—')}</b><small>${esc([u.center,u.village].filter(Boolean).join(' · '))}${u.address?' — '+esc(u.address):''}</small></div><span class="pill ${c}">${t}</span></div>`;}).join(''):'<div class="empty">لا توجد استمارات في هذه القائمة.</div>'}</div>
+  ${units.length>=400?'<div class="note">يُعرض أول 400 استمارة.</div>':''}
+  ${tr.length?`<div class="sec">التدريب في هذا البحث</div><div class="card">${tr.map(t=>`<div class="li"><div class="a"><b>${esc(t.title||'تدريب')}</b><small>${period(t.start_date,t.end_date&&t.end_date!==t.start_date?t.end_date:null)}${t.location?' · '+esc(t.location):''} · حضور ${num(t.attendance_days)} ${arCountWord(num(t.attendance_days),'يوم','أيام','يومًا')}</small></div><span class="pill ${t.participant_status==='passed'||t.participant_status==='attended'?'p-full':'p-pending'}">${esc(st(t.participant_status))}</span></div>`).join('')}</div>`:''}
+  <div class="note">تُحدَّث الحالة من شاشة التنفيذ لدى المشرف.</div>`;
 }
 function moneyView(){
   const list=S.data.paid||[];
   const groups={};list.forEach(x=>{(groups[x.project_name]=groups[x.project_name]||[]).push(x);});
-  return `<div class="hero"><span class="lbl">مستحقاتي</span><span style="font-size:13px;color:var(--muted)">المبالغ اللي اتصرفتلك فعلًا في كل بحث.</span></div>
+  return `<div class="hero"><span class="lbl">مستحقاتي</span><span style="font-size:13px;color:var(--muted)">المبالغ المصروفة لك فعليًا في كل بحث.</span></div>
   ${list.length?Object.entries(groups).map(([p,xs])=>`<div class="sec">${esc(p)}</div><div class="card">${xs.map(x=>`<div class="li"><div class="a"><b>دفعة</b><small>${esc(d8(x.date))}</small></div><b>${money(x.amount)}</b></div>`).join('')}
-      <div class="kv tot"><span>إجمالي المصروف من البحث</span><b>${money(xs.reduce((s,x)=>s+Number(x.amount||0),0))}</b></div></div>`).join('')
-    :'<div class="card" style="margin-top:14px"><div class="empty">لسه مفيش مبالغ اتصرفتلك.</div></div>'}
+      <div class="kv tot"><span>إجمالي المصروف في البحث</span><b>${money(xs.reduce((s,x)=>s+Number(x.amount||0),0))}</b></div></div>`).join('')
+    :'<div class="card" style="margin-top:14px"><div class="empty">لم تُصرف لك أي مبالغ حتى الآن.</div></div>'}
   <div class="note"><b>تنويه:</b> جميع المبالغ المعروضة هي قبل تنفيذ الخصومات والاستقطاعات والضرائب.</div>
-  <div class="note">بيظهر هنا المبلغ بعد ما يتصرف فعلًا. لو عندك استفسار، كلّم المشرف أو مسؤول المحافظة.</div>`;
+  <div class="note">يظهر المبلغ هنا بعد صرفه فعليًا. للاستفسار يُرجى التواصل مع المشرف أو مسؤول المحافظة.</div>`;
 }
 function recordView(){
   const r=S.data.record||{};
@@ -399,36 +401,36 @@ function recordView(){
   const list=t==='r'?rew:pen;
   return `<div class="hero"><span class="lbl">الجودة</span>
     <div class="chips" style="margin:0">${[['r','الإثابات',rew.length],['p','الجزاءات',pen.length]].map(([k,l,n])=>`<button class="chip ${t===k?'on':''}" data-ct="${k}">${l} (${num(n)})</button>`).join('')}</div></div>
-  <div class="card" style="margin-top:14px">${list.length?list.map(x=>row(x,t==='p')).join(''):`<div class="empty">${t==='r'?'لسه مفيش إثابات':'مفيش جزاءات مسجّلة عليك 👏'}</div>`}</div>
-  <div class="note">بيظهر هنا اللي اتعمد بس من إدارة المشروع، والمبالغ زي ما سجّلها المشروع كإجراء مالي.</div>`;
+  <div class="card" style="margin-top:14px">${list.length?list.map(x=>row(x,t==='p')).join(''):`<div class="empty">${t==='r'?'لا توجد إثابات بعد.':'لا توجد جزاءات مسجلة عليك. 👏'}</div>`}</div>
+  <div class="note">يظهر هنا ما اعتمدته إدارة المشروع فقط، والمبالغ وفق الإجراء المالي المسجل من المشروع.</div>`;
 }
 
 /* ---------- التدريب الأونلاين والاجتماعات والمواد ---------- */
-const TRT={online:'تدريب أونلاين',meeting:'اجتماع'};
+const TRT={online:'تدريب عن بُعد',meeting:'اجتماع'};
 const t12=t=>{const [h,m]=String(t||'').split(':').map(Number);if(isNaN(h))return t||'';return `${((h+11)%12)+1}:${String(m||0).padStart(2,'0')} ${h>=12?'م':'ص'}`;};
 const dayAr=d=>{try{return new Date(d+'T00:00:00').toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});}catch(e){return d;}};
 function sessState(x){
-  if(x.attend_from==='office')return x.ended?['انتهت','p-pending']:['احضر في المكتب التابع ليك','p-partial'];
+  if(x.attend_from==='office')return x.ended?['انتهت','p-pending']:['الحضور في المكتب التابع له','p-partial'];
   if(x.ended)return x.joined?['دخلت الجلسة','p-full']:['انتهت','p-pending'];
-  if(!x.has_link)return ['الرابط لسه ما اتحطش','p-partial'];
-  if(x.open)return ['متاحة دلوقتي','p-full'];
-  return ['بيفتح قبل الموعد بنص ساعة','p-pending'];
+  if(!x.has_link)return ['لم يُضَف الرابط بعد','p-partial'];
+  if(x.open)return ['متاحة الآن','p-full'];
+  return ['يُفتح قبل الموعد بنصف ساعة','p-pending'];
 }
 function sessRow(x){
   const [t,c]=sessState(x);
   const canJoin=x.open&&x.has_link&&x.attend_from!=='office';
   return `<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="a"><b>${esc(t12(x.start))} · ${esc(x.title||x.event_title)}</b>
-    <small>${num(x.duration)} دقيقة</small></div>
-    ${canJoin?`<button class="btn pri" data-join="${esc(x.id)}">${ic(I.train)} انضم</button>`:`<span class="pill ${c}">${t}</span>`}</div>`;
+    <small>${num(x.duration)} ${arCountWord(num(x.duration),'دقيقة','دقائق','دقيقة')}</small></div>
+    ${canJoin?`<button class="btn pri" data-join="${esc(x.id)}">${ic(I.train)} انضمام</button>`:`<span class="pill ${c}">${t}</span>`}</div>`;
 }
 function trainCard(){
   const ss=(S.data.sessions||[]).filter(x=>!x.ended);
   if(!ss.length)return '';
   const x=ss[0];
-  return `<div class="sec">${x.open?'تدريبك دلوقتي':'تدريبك الجاي'}</div><div class="card rc">
+  return `<div class="sec">${x.open?'تدريبك الحالي':'تدريبك القادم'}</div><div class="card rc">
     <div class="rh"><b>${esc(x.event_title)}</b><span class="pill p-pending">${esc(TRT[x.event_type]||'تدريب')}</span></div>
     <small>${esc(dayAr(x.date))} · ${esc(t12(x.start))}${x.title?' · '+esc(x.title):''}</small>
-    ${x.open&&x.has_link&&x.attend_from!=='office'?`<button class="btn pri" data-join="${esc(x.id)}" style="align-self:flex-start">${ic(I.train)} انضم للجلسة</button>`
+    ${x.open&&x.has_link&&x.attend_from!=='office'?`<button class="btn pri" data-join="${esc(x.id)}" style="align-self:flex-start">${ic(I.train)} الانضمام إلى الجلسة</button>`
       :`<button class="btn ghost" ${go('train')} style="align-self:flex-start">التفاصيل</button>`}</div>`;
 }
 function trainView(){
@@ -436,16 +438,16 @@ function trainView(){
   const evs={};ss.forEach(x=>{(evs[x.event_id]=evs[x.event_id]||{ev:x,days:{}}).days[x.date]=(evs[x.event_id].days[x.date]||[]).concat(x);});
   const evList=Object.values(evs).sort((a,b)=>String(b.ev.event_start).localeCompare(String(a.ev.event_start)));
   return `<div class="hero"><button class="link" style="color:var(--navy2)" ${go('research')}>→ رجوع لأبحاثي</button>
-    <span class="t">تدريبي</span><span style="font-size:13px;color:var(--muted)">التدريبات الأونلاين والاجتماعات والمواد التدريبية.</span></div>
+    <span class="t">تدريبي</span><span style="font-size:13px;color:var(--muted)">التدريبات عن بُعد والاجتماعات والمواد التدريبية.</span></div>
   ${evList.length?evList.map(({ev,days})=>`<div class="sec">${esc(ev.event_title)}</div><div class="card">
-      <div class="li"><div class="a"><b>${esc(TRT[ev.event_type]||'تدريب')}</b><small>${ev.attend_from==='office'?'الحضور من المكتب التابع ليك':'الحضور من موبايلك أو جهازك'} · ${esc(d8(ev.event_start))}${ev.event_end&&ev.event_end!==ev.event_start?' ← '+esc(d8(ev.event_end)):''}</small></div>
-      <span class="pill p-full">حضور ${num(ev.attended_days)} يوم</span></div>
+      <div class="li"><div class="a"><b>${esc(TRT[ev.event_type]||'تدريب')}</b><small>${ev.attend_from==='office'?'الحضور من المكتب التابع له':'الحضور من هاتفك المحمول أو جهازك'} · ${esc(d8(ev.event_start))}${ev.event_end&&ev.event_end!==ev.event_start?' ← '+esc(d8(ev.event_end)):''}</small></div>
+      <span class="pill p-full">حضور ${num(ev.attended_days)} ${arCountWord(num(ev.attended_days),'يوم','أيام','يومًا')}</span></div>
       ${Object.entries(days).map(([d,list])=>`<div style="padding:8px 14px 0;font-size:13px;font-weight:700;color:var(--navy2)">${esc(dayAr(d))}</div>${list.map(sessRow).join('')}`).join('')}
-    </div>`).join(''):'<div class="card" style="margin-top:14px"><div class="empty">مفيش تدريب أونلاين أو اجتماعات ليك دلوقتي.</div></div>'}
+    </div>`).join(''):'<div class="card" style="margin-top:14px"><div class="empty">لا توجد تدريبات عن بُعد أو اجتماعات لك حاليًا.</div></div>'}
   <div class="sec">المواد التدريبية</div>
   <div class="card">${mats.length?mats.map(m=>`<div class="li"><div class="a"><b>${m.kind==='video'?'🎬':'📄'} ${esc(m.title)}</b><small>${m.event_title?esc(m.event_title):'للمشروع كله'} · ${esc(d8(m.at))}</small></div>
-      <button class="btn ghost" data-mat="${esc(m.id)}">${m.kind==='video'?'تشغيل':'فتح'}</button></div>`).join(''):'<div class="empty">لسه مفيش مواد.</div>'}</div>
-  <div class="note">الحضور الرسمي بيسجّله المشرف. ضغطة «انضم» بتوصلك للجلسة وبتتسجّل كمؤشر إنك دخلت.</div>`;
+      <button class="btn ghost" data-mat="${esc(m.id)}">${m.kind==='video'?'تشغيل':'فتح'}</button></div>`).join(''):'<div class="empty">لا توجد مواد تدريبية بعد.</div>'}</div>
+  <div class="note">يُسجِّل المشرف الحضور الرسمي. ينقلك زر «انضمام» إلى الجلسة، ويُسجَّل الضغط عليه مؤشرًا على دخولك.</div>`;
 }
 async function joinSession(id,btn){
   const w=window.open('','_blank');
@@ -462,7 +464,7 @@ async function openMaterial(id,btn){
   const m=(S.data.materials||[]).find(x=>x.id===id);if(!m)return;
   if(m.kind==='video'){window.open(m.url,'_blank','noopener');return;}
   const w=window.open('','_blank');
-  if(btn){btn.disabled=true;btn.textContent='جارِ الفتح...';}
+  if(btn){btn.disabled=true;btn.textContent='جارٍ الفتح...';}
   try{
     const o=await mediaPost({action:'training_material_view',material_id:id});
     const bin=atob(o.base64),arr=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
@@ -473,7 +475,7 @@ async function openMaterial(id,btn){
 }
 function badge(){
   const as=actA();
-  if(!as.length)return `<div class="hero"><span class="t">مفيش بطاقة تعريفية دلوقتي</span><span style="font-size:13px;color:var(--muted)">البطاقة بتصدر لما تتسكّن في بحث.</span></div>`;
+  if(!as.length)return `<div class="hero"><span class="t">لا توجد بطاقة تعريفية حاليًا.</span><span style="font-size:13px;color:var(--muted)">تصدر البطاقة بعد تسكينك في أحد الأبحاث.</span></div>`;
   const a=as.find(x=>x.id===S.proj)||as[0];S.proj=a.id;
   const me=S.data.me||{},b=a.badge,ini=String(me.full_name||'').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join(' ');
   return `${as.length>1?`<div class="chips" style="margin:-30px 0 40px">${as.map(x=>`<button class="chip ${x.id===a.id?'on':''}" data-pick="${esc(x.id)}">${esc(x.project_name)}${as.some(y=>y!==x&&y.project_name===x.project_name)?` — ${esc(ROLE[x.role]||x.role||'')} ${esc(x.slot_code||'')}`:''}</button>`).join('')}</div>`:''}
@@ -487,45 +489,45 @@ function badge(){
       <div class="kv"><span>كود العمل</span><b dir="ltr">${esc(a.slot_code||'—')}</b></div>
       <div class="kv"><span>رقم البطاقة</span><b dir="ltr">${esc(b?.number||'—')}</b></div>
       <div class="kv" style="border:0"><span>صالحة حتى</span><b style="color:var(--red)">${esc(b?d8(b.expires_at):'—')}</b></div></div>
-    <div class="qr">${b?'<div id="qr"></div>':'<span style="font-size:13px;color:var(--muted)">البطاقة لسه ما صدرتش — كلّم المشرف</span>'}</div>
-    ${b?'<div style="text-align:center;font-size:12px;color:var(--muted);padding:0 12px 14px">اللي قدامك يمسح الرمز ويتأكد إن البطاقة سارية</div>':''}
+    <div class="qr">${b?'<div id="qr"></div>':'<span style="font-size:13px;color:var(--muted)">لم تصدر البطاقة بعد. يُرجى التواصل مع المشرف.</span>'}</div>
+    ${b?'<div style="text-align:center;font-size:12px;color:var(--muted);padding:0 12px 14px">يمكن التحقق من سريان البطاقة بمسح الرمز.</div>':''}
   </div>`;
 }
 
-const FLD={full_name:'الاسم',phone:'الموبايل',phone2:'موبايل بديل',address:'العنوان',qualification:'المؤهل',college:'الكلية',specialization:'التخصص',grad_year:'سنة التخرج',national_id_expiry_date:'تاريخ انتهاء البطاقة',can_work_outside_residence:'يقدر يشتغل بعيد عن السكن',can_work_outside_governorate:'يقدر يشتغل خارج المحافظة',can_work_holidays:'يقدر يشتغل في الإجازات',fully_available:'متفرغ بالكامل'};
+const FLD={full_name:'الاسم',phone:'رقم الهاتف المحمول',phone2:'رقم هاتف محمول بديل',address:'العنوان',qualification:'المؤهل',college:'الكلية',specialization:'التخصص',grad_year:'سنة التخرج',national_id_expiry_date:'تاريخ انتهاء البطاقة',can_work_outside_residence:'يمكنه العمل بعيدًا عن محل السكن',can_work_outside_governorate:'يمكنه العمل خارج المحافظة',can_work_holidays:'يمكنه العمل في الإجازات',fully_available:'متفرغ بالكامل'};
 const CT={internal:'موظف داخلي',external:'خارجي',outsourced:'استعانة',temp_labor:'عمالة مؤقتة',public_service:'خدمة عامة'};
 const EDIT_TXT=[['phone','tel','inputmode="numeric" maxlength="11" dir="ltr"'],['phone2','tel','inputmode="numeric" maxlength="11" dir="ltr"'],['address','text',''],['qualification','text',''],['college','text',''],['specialization','text',''],['grad_year','tel','inputmode="numeric" maxlength="4" dir="ltr"'],['national_id_expiry_date','date','dir="ltr"']];
 const EDIT_BOOL=['fully_available','can_work_holidays','can_work_outside_residence','can_work_outside_governorate'];
 function meView(){
   const me=S.data.me||{},er=S.data.edit_request,pend=er&&er.status==='pending';
-  const shown=v=>v===null||v===undefined||v===''?'<span style="color:#9aa6b5">— فاضي —</span>':esc(v);
-  const chg=c=>Object.entries(c||{}).filter(([k])=>k!=='_source').map(([k,v])=>`<div>• ${esc(FLD[k]||k)}: <b>${typeof v==='boolean'?(v?'أيوه':'لأ'):esc(v)}</b></div>`).join('');
+  const shown=v=>v===null||v===undefined||v===''?'<span style="color:#9aa6b5">— غير مسجل —</span>':esc(v);
+  const chg=c=>Object.entries(c||{}).filter(([k])=>k!=='_source').map(([k,v])=>`<div>• ${esc(FLD[k]||k)}: <b>${typeof v==='boolean'?(v?'نعم':'لا'):esc(v)}</b></div>`).join('');
   const row=(k,type,extra)=>`<div class="er" id="er_${k}"><div class="ev"><span>${FLD[k]}</span><b ${type!=='text'?'dir="ltr" style="text-align:right"':''}>${shown(type==='date'&&me[k]?d8(me[k]):me[k])}</b></div>
       <button type="button" class="eb" data-edit="${k}" aria-label="تعديل ${FLD[k]}">✏️ تعديل</button>
       <div class="ei" hidden><input type="${type}" id="f_${k}" value="${esc(me[k]||'')}" ${extra} aria-label="${FLD[k]}"><button type="button" class="eb" data-undo="${k}">إلغاء</button></div></div>`;
-  const brow=k=>`<div class="er" id="er_${k}"><div class="ev"><span>${FLD[k]}</span><b>${me[k]?'أيوه':'لأ'}</b></div>
+  const brow=k=>`<div class="er" id="er_${k}"><div class="ev"><span>${FLD[k]}</span><b>${me[k]?'نعم':'لا'}</b></div>
       <button type="button" class="eb" data-edit="${k}" aria-label="تعديل ${FLD[k]}">✏️ تعديل</button>
       <div class="ei" hidden><label class="ck"><input type="checkbox" id="f_${k}" ${me[k]?'checked':''}> ${FLD[k]}</label><button type="button" class="eb" data-undo="${k}">إلغاء</button></div></div>`;
-  return `${S.data.api<2?'<div class="banner rej" style="margin-top:-30px;position:relative">قاعدة البيانات محتاجة تتحدّث (ملف portal_v1.sql الأخير) — بعض البيانات مش هتظهر.</div>':''}
+  return `${S.data.api<2?'<div class="banner rej" style="margin-top:-30px;position:relative">قد لا تظهر بعض البيانات حاليًا لوجود تحديث لم يكتمل. يُرجى إبلاغ الإدارة.</div>':''}
   <div class="hero" ${S.data.api<2?'style="margin-top:12px"':''}><span class="lbl">بياناتي</span><span class="t">${esc(me.full_name||'')}</span>
-    <span style="font-size:13px;color:var(--muted)">اضغط «تعديل» قدام البيان اللي عايز تغيّره. التعديل بيروح للإدارة تراجعه.</span></div>
-  ${pend?`<div class="banner pend"><b>عندك طلب تعديل قيد المراجعة</b> (${esc(d8(er.created_at))})${chg(er.changes)}
+    <span style="font-size:13px;color:var(--muted)">اضغط «تعديل» بجوار البيان المطلوب تغييره، ويُرسل التعديل إلى الإدارة لمراجعته.</span></div>
+  ${pend?`<div class="banner pend"><b>لديك طلب تعديل قيد المراجعة</b> (${esc(d8(er.created_at))})${chg(er.changes)}
     <button class="btn ghost" id="cx" style="margin-top:8px;min-height:40px">إلغاء الطلب</button></div>`:''}
-  ${er&&er.status==='rejected'?`<div class="banner rej"><b>آخر طلب تعديل اترفض</b>${er.review_note?' — '+esc(er.review_note):''}</div>`:''}
-  ${er&&er.status==='approved'?`<div class="banner ok">آخر طلب تعديل اتعتمد (${esc(d8(er.reviewed_at))})</div>`:''}
-  <div class="sec">صوري</div>
-  <div class="mgrid">${[['profile_photo','الصورة الشخصية',''],['national_id_front','البطاقة — الوش','wide'],['national_id_back','البطاقة — الضهر','wide']].map(([k,l,w])=>`
-    <div class="mt ${w}"><div class="im" id="mi_${k}">جارِ التحميل...</div><b>${l}</b><small id="ms_${k}"></small>
+  ${er&&er.status==='rejected'?`<div class="banner rej"><b>رُفض آخر طلب تعديل</b>${er.review_note?' — '+esc(er.review_note):''}</div>`:''}
+  ${er&&er.status==='approved'?`<div class="banner ok">اعتُمد آخر طلب تعديل (${esc(d8(er.reviewed_at))})</div>`:''}
+  <div class="sec">الصور</div>
+  <div class="mgrid">${[['profile_photo','الصورة الشخصية',''],['national_id_front','البطاقة — الوجه الأمامي','wide'],['national_id_back','البطاقة — الوجه الخلفي','wide']].map(([k,l,w])=>`
+    <div class="mt ${w}"><div class="im" id="mi_${k}">جارٍ التحميل...</div><b>${l}</b><small id="ms_${k}"></small>
     <label class="btn ghost" for="fi_${k}">تغيير</label><input type="file" id="fi_${k}" accept="image/*" data-mt="${k}"></div>`).join('')}</div>
-  <div style="font-size:12px;color:var(--muted);margin:6px 4px 0">الصورة الجديدة بتروح للمراجعة، والقديمة تفضل لحد ما تتعتمد. صوّر البطاقة على خلفية سادة ومن غير انعكاس.</div>
+  <div style="font-size:12px;color:var(--muted);margin:6px 4px 0">تُرسل الصورة الجديدة للمراجعة، وتبقى السابقة إلى حين اعتمادها. صوّر البطاقة على خلفية سادة ودون انعكاس للضوء.</div>
   <div class="sec">بيانات ثابتة</div><div class="card">
     <div class="lock"><span>${ic(I.lock)} الاسم</span><b>${esc(me.full_name||'—')}</b></div>
     <div class="lock"><span>${ic(I.lock)} الرقم القومي</span><b dir="ltr">${esc(me.national_id||'—')}</b></div>
     <div class="lock"><span>${ic(I.lock)} المحافظة</span><b>${esc(me.governorate||'—')}</b></div>
     <div class="lock"><span>${ic(I.lock)} نوع التعاقد</span><b>${esc(CT[me.contract_type]||me.contract_type||'—')}</b></div>
   </div>
-  <div style="font-size:12px;color:var(--muted);margin:6px 4px 0">لتغيير أي بيان ثابت، كلّم مسؤول المحافظة.</div>
-  <div class="sec">بيانات تقدر تعدّلها</div>
+  <div style="font-size:12px;color:var(--muted);margin:6px 4px 0">لتغيير أي بيان ثابت، يُرجى التواصل مع مسؤول المحافظة.</div>
+  <div class="sec">بيانات يمكنك تعديلها</div>
   <form class="card" id="mf" novalidate>
     ${EDIT_TXT.map(([k,t,x])=>row(k,t,x)).join('')}
     ${EDIT_BOOL.map(brow).join('')}
@@ -535,15 +537,15 @@ function meView(){
   </form>
   <div class="sec">الأمان</div>
   <div class="card" style="padding:12px;display:flex;gap:10px;flex-wrap:wrap">
-    <button class="btn ghost" id="cp" style="flex:1">تغيير كلمة السر</button>
+    <button class="btn ghost" id="cp" style="flex:1">تغيير كلمة المرور</button>
     <button class="btn ghost" id="lo2" style="flex:1;color:var(--red)">تسجيل الخروج</button></div>`;
 }
 async function mediaPost(params){
   const {data:{session}}=await sb.auth.getSession();
   if(!session?.access_token)throw new Error('انتهت جلسة الدخول');
   const res=await fetch(MEDIA_URL,{method:'POST',credentials:'omit',body:new URLSearchParams(Object.assign({access_token:session.access_token},params))});
-  let out;try{out=await res.json();}catch(_){throw new Error('خدمة الصور محتاجة تتحدّث (Apps Script) — كلّم الإدارة');}
-  if(!out.ok)throw new Error(({FILE_TOO_LARGE_OR_EMPTY:'الصورة كبيرة جدًا',INVALID_IMAGE_CONTENT:'الملف مش صورة سليمة',IMAGE_TYPE_NOT_ALLOWED:'نوع الصورة مش مدعوم',UNKNOWN_ACTION:'خدمة الصور محتاجة تتحدّث — كلّم الإدارة'})[out.error]||out.error||'تعذر');
+  let out;try{out=await res.json();}catch(_){throw new Error('خدمة الصور تحتاج إلى تحديث. يُرجى التواصل مع الإدارة.');}
+  if(!out.ok)throw new Error(({FILE_TOO_LARGE_OR_EMPTY:'الصورة كبيرة جدًا',INVALID_IMAGE_CONTENT:'الملف ليس صورة صالحة.',IMAGE_TYPE_NOT_ALLOWED:'نوع الصورة غير مدعوم.',UNKNOWN_ACTION:'خدمة الصور تحتاج إلى تحديث. يُرجى التواصل مع الإدارة.'})[out.error]||out.error||'تعذر');
   return out;
 }
 async function loadMyMedia(){
@@ -557,9 +559,9 @@ async function loadMyMedia(){
       const rq=(out.media||[]).find(x=>x.kind==='request'&&x.media_type===t);
       const im=$('mi_'+t),st=$('ms_'+t);if(!im)return;
       const show=(rq&&rq.status==='pending'&&rq.base64)?rq:cur;
-      im.innerHTML=show&&show.base64?`<img alt="" src="data:${esc(show.mime_type||'image/jpeg')};base64,${show.base64}">`:'مفيش صورة';
+      im.innerHTML=show&&show.base64?`<img alt="" src="data:${esc(show.mime_type||'image/jpeg')};base64,${show.base64}">`:'لا توجد صورة';
       st.innerHTML=rq&&rq.status==='pending'?'<span style="color:var(--amber);font-weight:600">قيد المراجعة</span>'
-        :rq&&rq.status==='rejected'&&(!cur||!cur.at||new Date(rq.at)>=new Date(cur.at))?`<span style="color:var(--red)">اترفضت${rq.review_note?': '+esc(rq.review_note):''}</span>`
+        :rq&&rq.status==='rejected'&&(!cur||!cur.at||new Date(rq.at)>=new Date(cur.at))?`<span style="color:var(--red)">رُفضت${rq.review_note?': '+esc(rq.review_note):''}</span>`
         :cur?'<span style="color:var(--teal)">معتمدة</span>':'';
     });
   }catch(err){types.forEach(t=>{const im=$('mi_'+t);if(im)im.textContent='تعذر التحميل';const st=$('ms_'+t);if(st)st.innerHTML=`<span style="color:var(--red)">${esc(err.message||err)}</span>`;});}
@@ -573,19 +575,19 @@ function shrinkImage(file){
       let q=0.86;const step=()=>{const d=c.toDataURL('image/jpeg',q);const b64=d.split(',')[1];const bytes=Math.floor(b64.length*3/4);
         if(bytes<=490*1024||q<=0.4){if(bytes>512*1024){if(w>700){w=Math.round(w*.75);h=Math.round(h*.75);c.width=w;c.height=h;x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);q=0.8;return step();}return reject(new Error('الصورة كبيرة جدًا'));}
           resolve(b64);}else{q-=0.08;step();}};step();};
-    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('الملف مش صورة'));};
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('الملف ليس صورة.'));};
     img.src=url;
   });
 }
 async function uploadMyMedia(type,file){
   const st=$('ms_'+type);
   try{
-    if(!/^image\//.test(file.type||''))throw new Error('اختار صورة');
-    st.innerHTML='<span style="color:var(--navy2)">جارِ التجهيز...</span>';
+    if(!/^image\//.test(file.type||''))throw new Error('اختر صورة');
+    st.innerHTML='<span style="color:var(--navy2)">جارٍ التجهيز...</span>';
     const b64=await shrinkImage(file);
-    st.innerHTML='<span style="color:var(--navy2)">جارِ الرفع...</span>';
+    st.innerHTML='<span style="color:var(--navy2)">جارٍ الرفع...</span>';
     await mediaPost({action:'worker_upload',media_type:type,mime_type:'image/jpeg',file_base64:b64,original_name:String(file.name||'photo.jpg').slice(0,100)});
-    toast('✅ الصورة اتبعتت للمراجعة');loadMyMedia();
+    toast('✅ أُرسلت الصورة للمراجعة.');loadMyMedia();
   }catch(err){st.innerHTML=`<span style="color:var(--red)">${esc(err.message||err)}</span>`;}
 }
 function paintAvatars(){
@@ -598,7 +600,7 @@ function bindMe(){
   loadMyMedia();
   document.querySelectorAll('input[type=file][data-mt]').forEach(i=>i.onchange=()=>{const f=i.files&&i.files[0];i.value='';if(f)uploadMyMedia(i.dataset.mt,f);});
   $('cp').onclick=()=>renderChangePw(false); $('lo2').onclick=logout;
-  if($('cx'))$('cx').onclick=async()=>{if(!confirm('إلغاء طلب التعديل؟'))return;const r=await sb.rpc('worker_cancel_edit_request_v1');if(r.error)return toast(errAr(r.error));toast('اتلغى الطلب');boot();};
+  if($('cx'))$('cx').onclick=async()=>{if(!confirm('إلغاء طلب التعديل؟'))return;const r=await sb.rpc('worker_cancel_edit_request_v1');if(r.error)return toast(errAr(r.error));toast('أُلغي الطلب.');boot();};
   const open=()=>document.querySelectorAll('.er.editing').length;
   const sync=()=>{$('mbar').hidden=!open();};
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const r=$('er_'+b.dataset.edit);r.classList.add('editing');r.querySelector('.ei').hidden=false;b.hidden=true;r.querySelector('.ev b').hidden=true;const f=$('f_'+b.dataset.edit);if(f&&f.focus)f.focus();sync();});
@@ -608,14 +610,14 @@ function bindMe(){
     const ch={};document.querySelectorAll('.er.editing').forEach(r=>{const k=r.id.slice(3),f=$('f_'+k);ch[k]=f.type==='checkbox'?f.checked:(f.value||'').trim();});
     const bad=m=>{$('mm').innerHTML=`<div class="banner rej" style="margin:0">${esc(m)}</div>`;};
     if(!Object.keys(ch).length)return;
-    if('phone' in ch&&!/^01[0125]\d{8}$/.test(ch.phone))return bad('رقم الموبايل لازم 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015');
-    if('phone2' in ch&&ch.phone2&&!/^01[0125]\d{8}$/.test(ch.phone2))return bad('الموبايل البديل غير صحيح');
-    if(Object.entries(ch).some(([k,v])=>typeof v==='string'&&!v))return bad('في حقل فاضي — اكتب القيمة الجديدة أو اضغط «إلغاء»');
+    if('phone' in ch&&!/^01[0125]\d{8}$/.test(ch.phone))return bad('يجب أن يتكون رقم الهاتف المحمول من 11 رقمًا ويبدأ بـ 010 أو 011 أو 012 أو 015');
+    if('phone2' in ch&&ch.phone2&&!/^01[0125]\d{8}$/.test(ch.phone2))return bad('رقم الهاتف المحمول البديل غير صحيح');
+    if(Object.entries(ch).some(([k,v])=>typeof v==='string'&&!v))return bad('يوجد حقل فارغ. أدخل القيمة الجديدة أو اضغط «إلغاء».');
     $('ms').disabled=true;
     const r=await sb.rpc('worker_submit_edit_request_v1',{p_changes:ch});
     $('ms').disabled=false;
     if(r.error)return bad(errAr(r.error));
-    toast('✅ '+(r.data||'اتبعت الطلب للمراجعة'));boot();
+    toast('✅ '+(r.data||'أُرسل الطلب للمراجعة.'));boot();
   };
 }
 function drawQR(a){const el=$('qr');if(!el||!a?.badge)return;try{new QRCode(el,{text:BADGE_VERIFY_URL+encodeURIComponent(a.badge.token),width:170,height:170,correctLevel:QRCode.CorrectLevel.M});}catch(_){el.textContent='تعذر رسم الرمز';}}
@@ -636,7 +638,7 @@ try{if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hos
     w.style.cssText='position:fixed;bottom:16px;left:16px;right:auto;z-index:9999;display:flex;align-items:center;gap:8px;max-width:calc(100% - 32px);background:#0b2545;color:#fff;border-radius:24px;padding:9px 10px 9px 14px;box-shadow:0 4px 14px rgba(0,0,0,.3);font-family:inherit;font-size:14px';
     var go=document.createElement('button');go.type='button';
     go.style.cssText='background:none;border:0;color:#fff;font:inherit;cursor:pointer;padding:0;text-align:right';
-    go.textContent=ios?'📲 للتثبيت: اضغط زر المشاركة ⬆️ ثم «إضافة إلى الشاشة الرئيسية»':'📲 تثبيت تطبيق البوابة';
+    go.textContent=ios?'📲 للتثبيت: اضغط على زر المشاركة ⬆️ ثم «إضافة إلى الشاشة الرئيسية»':'📲 تثبيت تطبيق البوابة';
     go.onclick=function(){
       if(ios||!deferred)return;
       deferred.prompt();
