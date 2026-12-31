@@ -4464,7 +4464,24 @@ async function boot(){
     return;
   }
   
-  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  /* V71: the browser renews the session by the device clock. On a slow clock it never does, and the server
+     answers "JWT expired". Such a request was refused before it ran, so renew once and send it again. */
+  let renewing=null;
+  const sessionFetch=async(url,opt)=>{
+    const res=await fetch(url,opt), h=new Headers(opt?.headers), used=(h.get('Authorization')||'').replace(/^Bearer /,'');
+    if(![400,401,403].includes(res.status)||String(url?.url||url).includes('/auth/v1/')||!used||used===SUPABASE_KEY) return res;
+    const why=await res.clone().text().catch(()=>'');
+    if(!/JWT expired|PGRST303|"exp" claim|\\"exp\\" claim|token is expired/i.test(why)) return res;
+    let tok=(await sb.auth.getSession()).data?.session?.access_token;
+    if(!tok||tok===used){
+      renewing=renewing||sb.auth.refreshSession().finally(()=>{renewing=null;});
+      tok=(await renewing.catch(()=>null))?.data?.session?.access_token;
+    }
+    if(!tok) return new Response(JSON.stringify({code:'PGRST303',message:'جلسة الدخول انتهت. سجّل خروج وادخل تاني'}),{status:401,headers:{'Content-Type':'application/json'}});
+    h.set('Authorization','Bearer '+tok);
+    return fetch(url,{...opt,headers:h});
+  };
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {global:{fetch:sessionFetch}});
   (function(){
     const rpc0=sb.rpc.bind(sb);
     sb.rpc=function(fn,...rest){
@@ -34237,10 +34254,10 @@ function evOpenLower(rows){
   rows=rows.filter(evCanOpen); if(!rows.length) return showToast('مفيش مستوى أقل يتفتح له','danger');
   const U=f=>[...new Set(rows.map(r=>f(evLow(r))?.name))],nx=U(l=>l[0]),fs=U(l=>l.at(-1)),two=rows.some(r=>evLow(r).length>1),tx=L=>L.length>3?`${L.length} وحدات`:L.join('، '),ap=evCycle().status==='approved';
   const rd=(n,v,c,l,s)=>`<label style="display:block;margin:7px 0"><input type="radio" name="${n}" value="${v}" ${c?'checked':''} style="width:16px;height:16px;min-height:0"> <strong>${l}</strong> <span class="subtle">${s}</span></label>`;
-  evReason('🔓 فتح التقييم للمستوى الأقل',rows.length===1?rows[0].name:`${rows.length} موظف`,why=>evDo(()=>callRPC('eval_open_lower_v55',{p_cycle:EV.cycleId,p_ids:rows.map(r=>r.id),p_first:document.querySelector('input[name=evOf]:checked')?.value==='1',p_reset:document.querySelector('input[name=evOr]:checked').value==='1',p_reason:why}).then(x=>{ EV.sel.clear(); return x; }),x=>`✅ اتفتح لـ${x.n} موظف عند ${x.to}`),
+  evReason('🔓 فتح التقييم للمستوى الأقل',rows.length===1?rows[0].name:`${rows.length} موظف`,why=>evDo(()=>callRPC('eval_open_lower_v55',{p_cycle:EV.cycleId,p_ids:rows.map(r=>r.id),p_first:document.querySelector('input[name=evOf]:checked')?.value==='1',p_reset:false,p_reason:why}).then(x=>{ EV.sel.clear(); return x; }),x=>`✅ اتفتح لـ${x.n} موظف عند ${x.to}`),
     `${ap?'<div class="notice-box" style="margin-bottom:10px">الدورة معتمدة نهائيًا. هيتفتح المحدد بس، والباقي هيفضل زي ما هو، وبعد التعديل هتحتاج اعتماد نهائي تاني.</div>':''}
     <fieldset style="border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:10px"><legend style="font-weight:700;padding:0 6px">يتفتح عند مين؟</legend>${two?rd('evOf','0',true,'المستوى الأقل مباشرة',esc(tx(nx)))+rd('evOf','1',false,'أول مستوى (المكتب)',esc(tx(fs))):`<div style="margin:6px 0"><strong>${esc(tx(nx))}</strong></div>`}</fieldset>
-    <fieldset style="border:1px solid #D5DFE9;border-radius:10px;padding:8px 14px;margin-bottom:12px"><legend style="font-weight:700;padding:0 6px">نوع الفتح</legend>${rd('evOr','0',true,'فتح للتعديل','التقييم الحالي يفضل موجود لحد ما يغيّره')}${rd('evOr','1',false,'إعادة تقييم','التقييم الحالي يتمسح ويقيّمه من الأول (القديم محفوظ في السجل)')}</fieldset>`);
+    <p class="subtle" style="margin:0 0 12px">التقييم الحالي يفضل موجود لحد ما يتغيّر.</p>`);
 }
 /* V44: the admin may finish the whole cycle at once, skipping every level, with a written reason */
 function evDirect(){
